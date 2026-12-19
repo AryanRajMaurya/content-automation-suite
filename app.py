@@ -1,22 +1,26 @@
 """Content Automation Suite - Flask backend.
 
 Exposes the content pipelines as JSON endpoints:
-    GET  /api/health      - liveness + configuration status
+    GET  /api/health      - liveness, integration status, ffmpeg availability
+    GET  /api/topics      - configured topic quick-picks
     POST /api/reel        - beat-synced reel (MoviePy + Librosa + edge-tts)
     POST /api/image-post  - AI image (HF FLUX/SD) or quote-card static post
     POST /api/video       - text-to-video with Pexels footage + whisper captions
     POST /api/hashtags    - hashtag generation for a topic/content
+    GET  /media/<path>    - serve generated output (preview / download)
 
 Run:  python app.py   (serves the control panel at http://127.0.0.1:5000)
 """
 import os
+import shutil
+import subprocess
 import traceback
 from pathlib import Path
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, request, send_from_directory
 
 from core import generators, images, instagram, video
-from core.config import ROOT, load_config
+from core.config import ROOT, load_config, output_dir
 
 # Load .env if present (never required; real env vars take precedence).
 try:
@@ -29,11 +33,60 @@ except ImportError:
 CFG = load_config()
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB request cap
+app.config["JSON_SORT_KEYS"] = False
+
+
+def _ffmpeg_version():
+    """Return ffmpeg version string, or None if not installed."""
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run(
+            [exe, "-version"], capture_output=True, text=True, timeout=10
+        ).stdout
+        return out.splitlines()[0] if out else "present"
+    except Exception:  # noqa: BLE001
+        return "present"
+
+
+def _media_url(path):
+    """Map an absolute output path to a servable /media/ URL (or None)."""
+    if not path:
+        return None
+    try:
+        rel = Path(path).resolve().relative_to(ROOT.resolve())
+    except ValueError:
+        return None
+    return "/media/" + rel.as_posix()
+
+
+def _result_media(result):
+    """Attach preview URLs to a pipeline result dict (path or list of paths)."""
+    out = dict(result)
+    p = out.get("path")
+    if isinstance(p, list):
+        out["media_urls"] = [_media_url(x) for x in p]
+        out["media_url"] = out["media_urls"][0] if out["media_urls"] else None
+    else:
+        out["media_url"] = _media_url(p)
+    return out
 
 
 @app.get("/")
 def index():
     return send_from_directory(app.static_folder, "index.html")
+
+
+@app.get("/media/<path:rel>")
+def media(rel):
+    """Serve a generated file from under ROOT, guarding against traversal."""
+    base = ROOT.resolve()
+    target = (base / rel).resolve()
+    if not str(target).startswith(str(base) + os.sep) or not target.is_file():
+        abort(404)
+    return send_from_directory(base, rel)
 
 
 @app.get("/api/health")
@@ -42,6 +95,8 @@ def health():
         {
             "status": "ok",
             "app": "content-automation-suite",
+            "ffmpeg": _ffmpeg_version(),
+            "output_dir": str(output_dir(CFG)),
             "configured": {
                 "openai": bool(os.getenv("OPENAI_API_KEY")),
                 "huggingface": bool(os.getenv("HF_TOKEN")),
@@ -52,6 +107,11 @@ def health():
             },
         }
     )
+
+
+@app.get("/api/topics")
+def topics():
+    return jsonify({"ok": True, "topics": CFG.get("topics", [])})
 
 
 def _payload():
@@ -65,6 +125,8 @@ def _topic(data):
     topic = (data.get("topic") or "").strip()
     if not topic:
         raise ValueError("'topic' is required.")
+    if len(topic) > 300:
+        raise ValueError("'topic' is too long (max 300 chars).")
     return topic
 
 
@@ -92,7 +154,7 @@ def api_reel():
         if data.get("publish"):
             caption = instagram.build_caption(topic, result["script"], CFG)
             published = _maybe_publish(data, CFG, result["path"], caption, "reel")
-        return jsonify({"ok": True, **result, "published": published})
+        return jsonify({"ok": True, **_result_media(result), "published": published})
     except Exception as exc:  # noqa: BLE001 - surface errors as JSON
         traceback.print_exc()
         return jsonify({"ok": False, "error": str(exc)}), 400
@@ -105,15 +167,16 @@ def api_image_post():
         data = _payload()
         topic = _topic(data)
         mode = data.get("mode", "ai")
+        if mode not in ("ai", "quote"):
+            raise ValueError("mode must be 'ai' or 'quote'.")
         text = data.get("text") or generators.generate_script(topic, CFG)
         if mode == "ai":
             prompt = data.get("prompt") or (
                 f"Cinematic, high-detail vertical artwork evoking '{topic}', "
                 "dramatic lighting, no text."
             )
-            paths = images.generate_ai_images(
-                prompt, CFG, count=int(data.get("count", 1))
-            )
+            count = max(1, min(int(data.get("count", 1)), 8))
+            paths = images.generate_ai_images(prompt, CFG, count=count)
             media_path = paths[0] if len(paths) == 1 else paths
             kind = "photo" if len(paths) == 1 else "album"
         else:
@@ -123,10 +186,8 @@ def api_image_post():
         if data.get("publish"):
             caption = instagram.build_caption(topic, text, CFG)
             published = _maybe_publish(data, CFG, media_path, caption, kind)
-        return jsonify(
-            {"ok": True, "mode": mode, "path": media_path, "text": text,
-             "published": published}
-        )
+        result = {"mode": mode, "path": media_path, "text": text}
+        return jsonify({"ok": True, **_result_media(result), "published": published})
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         return jsonify({"ok": False, "error": str(exc)}), 400
@@ -143,7 +204,7 @@ def api_video():
         if data.get("publish"):
             caption = instagram.build_caption(topic, result["script"], CFG)
             published = _maybe_publish(data, CFG, result["path"], caption, "reel")
-        return jsonify({"ok": True, **result, "published": published})
+        return jsonify({"ok": True, **_result_media(result), "published": published})
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         return jsonify({"ok": False, "error": str(exc)}), 400
