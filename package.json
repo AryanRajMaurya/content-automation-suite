@@ -1,0 +1,20 @@
+{
+  "name": "content-automation-suite",
+  "version": "1.0.0",
+  "description": "Cross-platform Electron + Flask content automation desktop app - MoviePy/Librosa beat-synced reels, AI image gen, text-to-video, Instagram posting",
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "backend": "python3 app.py"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aryanrajmaurya/content-automation-suite.git"
+  },
+  "author": "Aryan Raj Maurya",
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^31.0.0"
+  }
+}

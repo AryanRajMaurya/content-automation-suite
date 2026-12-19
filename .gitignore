@@ -1,0 +1,36 @@
+# Secrets / sessions
+.env
+cookies.txt
+session.json
+*session*.json
+ig_session.json
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node / Electron
+node_modules/
+dist/
+out/
+
+# Generated media & logs
+output/
+assets/music/*
+!assets/music/.gitkeep
+*.mp4
+*.mp3
+*.wav
+*.jpg
+*.jpeg
+*.png
+.logs/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

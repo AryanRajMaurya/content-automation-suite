@@ -1,0 +1,15 @@
+flask>=3.0
+python-dotenv>=1.0
+PyYAML>=6.0
+requests>=2.31
+edge-tts>=6.1
+librosa>=0.10
+numpy>=1.24
+Pillow>=10.0
+pydub>=0.25
+moviepy==1.0.3
+huggingface_hub>=0.24
+instagrapi>=2.0
+openai>=1.30
+openai-whisper>=20231117
+whisper-timestamped>=1.14

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Content Automation Suite</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950; --err: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+  }
+  header {
+    padding: 20px 28px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 20px; margin: 0; }
+  header span { color: var(--muted); font-size: 13px; }
+  #health { margin-left: auto; font-size: 12px; color: var(--muted); }
+  main {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 18px; padding: 24px 28px; max-width: 1200px; margin: 0 auto;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 18px;
+  }
+  .card h2 { margin: 0 0 4px; font-size: 15px; }
+  .card p { margin: 0 0 14px; color: var(--muted); font-size: 12px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  input, select, textarea {
+    width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px;
+    font-size: 13px; font-family: inherit;
+  }
+  textarea { resize: vertical; min-height: 56px; }
+  .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+  button {
+    background: var(--accent); color: #04121f; border: 0; border-radius: 6px;
+    padding: 9px 16px; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: .5; cursor: wait; }
+  .publish { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .publish input { width: auto; }
+  pre {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px; font-size: 11px; max-height: 220px; overflow: auto;
+    white-space: pre-wrap; word-break: break-word; margin: 12px 0 0; display: none;
+  }
+  pre.ok { border-color: var(--ok); display: block; }
+  pre.err { border-color: var(--err); display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Content Automation Suite</h1>
+  <span>MoviePy &middot; Librosa beat-sync &middot; edge-tts &middot; FLUX/SD &middot; Pexels &middot; Instagram</span>
+  <div id="health">checking backend&hellip;</div>
+</header>
+<main>
+  <section class="card">
+    <h2>Beat-Synced Reel</h2>
+    <p>Script &rarr; TTS &rarr; Librosa beats &rarr; image cuts on the beat &rarr; MP4.</p>
+    <label>Topic</label>
+    <input id="reel-topic" placeholder="human psychology">
+    <label>Custom script (optional)</label>
+    <textarea id="reel-text" placeholder="Leave empty to auto-generate"></textarea>
+    <label>Music file path (optional, else assets/music)</label>
+    <input id="reel-music" placeholder="/path/to/track.mp3">
+    <div class="row">
+      <button onclick="run('reel')">Build reel</button>
+      <label class="publish"><input type="checkbox" id="reel-publish"> publish to Instagram</label>
+    </div>
+    <pre id="reel-out"></pre>
+  </section>
+
+  <section class="card">
+    <h2>Image Post</h2>
+    <p>AI image via HuggingFace FLUX/SD, or a Pillow quote card.</p>
+    <label>Topic</label>
+    <input id="image-topic" placeholder="motivation">
+    <label>Mode</label>
+    <select id="image-mode">
+      <option value="ai">AI generation (HF_TOKEN)</option>
+      <option value="quote">Quote card (offline)</option>
+    </select>
+    <label>Image prompt (optional)</label>
+    <textarea id="image-prompt" placeholder="Cinematic astronaut over a neon city&hellip;"></textarea>
+    <div class="row">
+      <button onclick="run('image')">Create post</button>
+      <label class="publish"><input type="checkbox" id="image-publish"> publish to Instagram</label>
+    </div>
+    <pre id="image-out"></pre>
+  </section>
+
+  <section class="card">
+    <h2>Text-to-Video</h2>
+    <p>Script &rarr; TTS &rarr; Whisper captions &rarr; Pexels footage &rarr; MP4.</p>
+    <label>Topic</label>
+    <input id="video-topic" placeholder="shocking facts about the ocean">
+    <label>Custom script (optional)</label>
+    <textarea id="video-script" placeholder="Leave empty to auto-generate"></textarea>
+    <div class="row">
+      <button onclick="run('video')">Render video</button>
+      <label class="publish"><input type="checkbox" id="video-publish"> publish to Instagram</label>
+    </div>
+    <pre id="video-out"></pre>
+  </section>
+
+  <section class="card">
+    <h2>Hashtags &amp; Caption</h2>
+    <p>Generate hashtags plus a short caption for any topic.</p>
+    <label>Topic</label>
+    <input id="tags-topic" placeholder="self improvement">
+    <label>Content (optional)</label>
+    <textarea id="tags-content" placeholder="Paste your post text&hellip;"></textarea>
+    <div class="row"><button onclick="run('tags')">Generate</button></div>
+    <pre id="tags-out"></pre>
+  </section>
+</main>
+<script>
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: {'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  return res.json();
+}
+
+function show(id, data, ok) {
+  const el = document.getElementById(id + '-out');
+  el.textContent = JSON.stringify(data, null, 2);
+  el.className = ok ? 'ok' : 'err';
+}
+
+async function run(kind) {
+  const btn = event.target;
+  btn.disabled = true;
+  const original = btn.textContent;
+  btn.textContent = 'Working\u2026 (renders can take minutes)';
+  try {
+    let path, body;
+    if (kind === 'reel') {
+      path = '/api/reel';
+      body = {
+        topic: document.getElementById('reel-topic').value,
+        text: document.getElementById('reel-text').value || undefined,
+        music_path: document.getElementById('reel-music').value || undefined,
+        publish: document.getElementById('reel-publish').checked
+      };
+    } else if (kind === 'image') {
+      path = '/api/image-post';
+      body = {
+        topic: document.getElementById('image-topic').value,
+        mode: document.getElementById('image-mode').value,
+        prompt: document.getElementById('image-prompt').value || undefined,
+        publish: document.getElementById('image-publish').checked
+      };
+    } else if (kind === 'video') {
+      path = '/api/video';
+      body = {
+        topic: document.getElementById('video-topic').value,
+        script: document.getElementById('video-script').value || undefined,
+        publish: document.getElementById('video-publish').checked
+      };
+    } else {
+      path = '/api/hashtags';
+      body = {
+        topic: document.getElementById('tags-topic').value,
+        content: document.getElementById('tags-content').value || undefined
+      };
+    }
+    const data = await api(path, body);
+    show(kind, data, !!data.ok);
+  } catch (err) {
+    show(kind, {ok: false, error: String(err)}, false);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = original;
+  }
+}
+
+(async () => {
+  const el = document.getElementById('health');
+  try {
+    const h = await api('/api/health');
+    const keys = Object.entries(h.configured || {})
+      .map(([k, v]) => `${k}: ${v ? '\u2713' : '\u2717'}`).join('  ');
+    el.textContent = `backend ${h.status} \u2014 ${keys}`;
+    el.style.color = h.status === 'ok' ? 'var(--ok)' : 'var(--err)';
+  } catch {
+    el.textContent = 'backend offline \u2014 run: python app.py';
+    el.style.color = 'var(--err)';
+  }
+})();
+</script>
+</body>
+</html>

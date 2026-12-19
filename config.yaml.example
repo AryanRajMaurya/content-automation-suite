@@ -1,0 +1,105 @@
+# Content Automation Suite - configuration
+# Copy to config.yaml and edit. Credentials live in .env, never here.
+
+server:
+  host: 127.0.0.1
+  port: 5000
+  debug: false
+
+output_dir: output
+
+topics:
+  - human psychology
+  - motivation
+  - shocking facts
+  - short poetry
+  - self improvement
+  - success quotes
+  - dark truths
+  - healing
+
+reel:
+  width: 1080
+  height: 1920
+  fps: 24
+  max_duration: 60          # reels/shorts hard limit
+  beats_per_image: 4        # image changes every N detected beats
+  image_count: 40           # stock images fetched per reel
+  fallback_images: 5        # slow-fade images when no music/beats
+  music_volume: 0.06
+  tts_volume: 1.0
+  caption_margin_ratio: 0.12
+
+tts:
+  default_voice: en-US-AriaNeural
+  rate: "+0%"
+  pitch: null
+  voice_mappings:
+    sad:        {voice: en-US-JennyNeural,     rate: "+0%",  pitch: "-20Hz"}
+    serious:    {voice: en-US-GuyNeural,       rate: "+0%",  pitch: "-28Hz"}
+    psychology: {voice: en-IN-PrabhatNeural,   rate: "+25%", pitch: null}
+    poetry:     {voice: en-GB-SoniaNeural,     rate: "+12%", pitch: null}
+    motivation: {voice: en-AU-NatashaNeural,   rate: "+20%", pitch: "+10Hz"}
+    healing:    {voice: en-GB-LibbyNeural,     rate: "+0%",  pitch: "+20Hz"}
+  topic_styles:
+    depressed quotes: sad
+    loneliness: sad
+    trauma: sad
+    heart breaking facts: sad
+    manipulation techniques: serious
+    sigma: serious
+    dark truths: serious
+    confidence: serious
+    human psychology: psychology
+    self improvement: psychology
+    emotional intelligence: psychology
+    short poetry: poetry
+    poems: poetry
+    very short stories: poetry
+    motivation: motivation
+    success quotes: motivation
+    healing: healing
+    female psychology: healing
+
+music:
+  local_dir: assets/music   # drop .mp3/.wav tracks here for beat-synced reels
+  volume: 0.06
+
+images:
+  picsum_url: https://picsum.photos/1080/1920
+  grayscale: false
+  cache_dir: output/images
+  hf_models:                # rotated for AI image generation (needs HF_TOKEN)
+    - black-forest-labs/FLUX.1-schnell
+    - stabilityai/stable-diffusion-3.5-large
+    - stabilityai/stable-diffusion-xl-base-1.0
+    - stabilityai/stable-diffusion-3.5-large-turbo
+
+fonts:
+  main: null                # path to a .ttf for quote cards (null = default)
+  caption: null             # path to a .ttf for video captions
+  watermark: null
+  quote_size: 60
+  caption_size: 72
+  watermark_size: 30
+
+captions:
+  whisper_model: base       # tiny | base | small | medium | large
+  max_caption_size: 15
+
+video:
+  orientation: portrait     # portrait (reels) or landscape
+  fps: 25
+  width: 1080
+  height: 1920
+
+openai:
+  model: gpt-4o
+
+instagram:
+  username: null            # prefer INSTAGRAM_USERNAME env var
+  session_file: output/ig_session.json
+  watermark_handle: null    # defaults to the Instagram username
+
+post:
+  auto_publish: false
