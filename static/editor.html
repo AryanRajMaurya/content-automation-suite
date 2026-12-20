@@ -282,6 +282,7 @@
     <div class="spacer"></div>
     <span class="badge" id="badge-ffmpeg"><span class="dot"></span> ffmpeg</span>
     <span class="badge" id="badge-save"><span class="dot"></span> <span id="save-text">idle</span></span>
+    <button class="btn" id="btn-projects" title="Save or load a timeline">Projects</button>
     <button class="btn primary" id="btn-export">Export MP4</button>
   </div>
 
@@ -378,6 +379,7 @@
               <h3 style="margin:0">Segments</h3>
               <div style="display:flex;gap:6px">
                 <button class="btn tiny" id="btn-seg-add">+ At playhead</button>
+                <button class="btn tiny" id="btn-seg-auto" title="Transcribe this clip with Whisper">Auto</button>
                 <button class="btn tiny" id="btn-seg-split">Split text…</button>
               </div>
             </div>
@@ -409,7 +411,7 @@
               <div><label for="aspect">Aspect</label>
                 <select id="aspect"><option>9:16</option><option>16:9</option><option>1:1</option><option>4:5</option></select></div>
               <div><label for="res">Resolution</label>
-                <select id="res"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option></select></div>
+                <select id="res"><option value="360">360p (fast preview)</option><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option></select></div>
             </div>
             <div class="row" style="margin-top:9px">
               <div><label for="fps">FPS</label>
@@ -462,6 +464,23 @@
   </div>
 </div>
 
+<!-- projects modal -->
+<div class="modal" id="pmodal">
+  <div class="sheet">
+    <h3>Projects</h3>
+    <p>Save the timeline to <code>output/projects/</code> and reload it any time. Your last unsaved session also restores automatically after a refresh.</p>
+    <div class="row" style="grid-template-columns:1fr auto;margin-bottom:14px">
+      <input type="text" id="pname" placeholder="my-short-form" maxlength="64" aria-label="Project name">
+      <button class="btn primary" id="p-save">Save</button>
+    </div>
+    <div id="p-list"><p class="empty">No saved projects yet.</p></div>
+    <div class="acts" style="margin-top:18px">
+      <button class="btn" id="p-close">Close</button>
+    </div>
+    <div class="path" id="p-msg"></div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -500,10 +519,68 @@
     toast._t = setTimeout(() => el.classList.remove("on"), bad ? 5200 : 2600);
   }
 
+  const LS_KEY = "cas-editor-session-v1";
+
   function saveState(text = "saved") {
     $("#save-text").textContent = text;
     const b = $("#badge-save");
     b.className = "badge on";
+    try { localStorage.setItem(LS_KEY, JSON.stringify(snapshot())); } catch (_) { }
+  }
+
+  function snapshot() {
+    return {
+      v: 1,
+      assets: S.assets,
+      clips: S.clips,
+      sel: S.sel,
+      captionPreset: S.captionPreset,
+      filterPreset: S.filterPreset,
+      captions: S.captions,
+      music: S.music,
+      ui: {
+        aspect: $("#aspect").value, res: $("#res").value, fps: $("#fps").value,
+        wm: $("#wm").value, vol: $("#m-vol").value,
+        bright: $("#f-bright").value, cont: $("#f-cont").value, sat: $("#f-sat").value,
+        capOn: $("#cap-on").checked, capPos: $("#cap-pos").value, capSize: $("#cap-size").value
+      }
+    };
+  }
+
+  function applySnapshot(st) {
+    if (!st || !Array.isArray(st.clips) || !st.clips.length) return false;
+    S.assets = Array.isArray(st.assets) ? st.assets : [];
+    S.clips = st.clips;
+    S.captionPreset = st.captionPreset || "hormozi";
+    S.filterPreset = st.filterPreset || "none";
+    S.captions = st.captions || { enabled: true, position: "bottom", size: 1, segments: [] };
+    S.music = st.music || null;
+    S.sel = st.sel && S.clips.some(c => c.uid === st.sel) ? st.sel : (S.clips[0] || {}).uid || null;
+
+    const u = st.ui || {};
+    if (u.aspect) $("#aspect").value = u.aspect;
+    if (u.res) $("#res").value = String(u.res);
+    if (u.fps) $("#fps").value = String(u.fps);
+    $("#wm").value = u.wm || "";
+    if (u.vol != null) { $("#m-vol").value = u.vol; $("#o-vol").textContent = u.vol + "%"; }
+    if (u.bright != null) $("#f-bright").value = u.bright;
+    if (u.cont != null) $("#f-cont").value = u.cont;
+    if (u.sat != null) $("#f-sat").value = u.sat;
+    if (u.capPos) $("#cap-pos").value = u.capPos;
+    if (u.capSize) $("#cap-size").value = String(u.capSize);
+    $("#cap-on").checked = u.capOn !== false;
+    S.captions.enabled = $("#cap-on").checked;
+
+    renderAssets();
+    renderCaptionPresets();
+    renderFilterPresets();
+    renderTimeline();
+    renderSegs();
+    renderMusic();
+    syncFrame();
+    applyPreviewFilter();
+    syncPlayer();
+    return true;
   }
 
   // ---------------------------------------------------------------- boot
@@ -524,9 +601,16 @@
       renderFilterPresets();
     } catch (e) { toast("Could not load presets.", true); }
 
+    let restored = false;
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) restored = applySnapshot(JSON.parse(raw));
+    } catch (_) { }
+
     syncFrame();
     setPane("p-clip");
-    saveState("idle");
+    saveState(restored ? "restored" : "idle");
+    if (restored) toast("Restored your last session.");
   }
 
   // ---------------------------------------------------------------- tabs
@@ -956,6 +1040,37 @@
     toast(`${chunks.length} caption segments created.`);
   });
 
+  // auto-caption from the clip's own audio (needs Whisper)
+  $("#btn-seg-auto").addEventListener("click", async () => {
+    const c = selected();
+    if (!c) { toast("Select a clip first."); return; }
+    if (c.type !== "video") { toast("Auto-caption needs a video clip with audio.", true); return; }
+    const btn = $("#btn-seg-auto");
+    btn.disabled = true; btn.textContent = "…";
+    toast("Transcribing — this can take a minute per clip.");
+    try {
+      const r = await (await fetch("/api/editor/transcribe", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ src: c.media_url })
+      })).json();
+      if (!r.ok) throw new Error(r.error || "transcription failed");
+      const span = Math.max(0.3, c.out - c.in);
+      const mapped = (r.segments || []).map(s => ({
+        start: Math.max(0, +(s.start - c.in).toFixed(2)),
+        end: Math.min(span, +(s.end - c.in).toFixed(2)),
+        text: (s.text || "").trim()
+      })).filter(s => s.text && s.end > s.start + 0.05);
+      if (!mapped.length) throw new Error("No speech found in the trimmed range.");
+      S.captions.segments = mapped;
+      renderSegs(); paintCaption(); saveState("edited");
+      toast(`${mapped.length} caption segments from audio.`);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false; btn.textContent = "Auto";
+    }
+  });
+
   // ---------------------------------------------------------------- look
   function renderFilterPresets() {
     const box = $("#filters");
@@ -1015,6 +1130,13 @@
   $("#aspect").addEventListener("change", syncFrame);
   syncFrame();
 
+  // persist the settings that change without touching the timeline
+  ["#aspect", "#res", "#fps", "#wm", "#m-vol"].forEach(sel => {
+    const el = $(sel);
+    ["input", "change"].forEach(ev => el.addEventListener(ev, () => saveState("edited")));
+  });
+  window.addEventListener("beforeunload", () => { try { saveState(); } catch (_) { } });
+
   // ---------------------------------------------------------------- export
   function buildJob() {
     if (!S.clips.length) throw new Error("Add at least one clip to the timeline.");
@@ -1047,6 +1169,41 @@
   function openModal() { $("#modal").classList.add("on"); }
   function closeModal() { $("#modal").classList.remove("on"); }
 
+  function setProgress(pct, phase) {
+    const bar = $("#m-bar");
+    bar.style.display = "block";
+    const i = bar.querySelector("i");
+    i.style.animation = "none";
+    i.style.width = Math.max(2, Math.min(100, pct || 0)) + "%";
+    $("#m-sub").textContent = `${phase || "rendering"} · ${Math.round(pct || 0)}%`;
+  }
+
+  async function runExport(payload) {
+    const start = await fetch("/api/editor/export/async", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (start.status === 404) {           // older backend: blocking export
+      const r = await (await fetch("/api/editor/export", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      })).json();
+      if (!r.ok) throw new Error(r.error || "export failed");
+      return r;
+    }
+    const sd = await start.json();
+    if (!sd.ok) throw new Error(sd.error || "could not start export");
+    const jid = sd.job_id;
+    for (;;) {
+      await new Promise(res => setTimeout(res, 1200));
+      const st = await (await fetch(`/api/editor/export/status/${jid}`)).json();
+      if (!st.ok) throw new Error(st.error || "export job lost");
+      setProgress(st.progress, st.phase);
+      if (st.status === "done") return st.result;
+      if (st.status === "error") throw new Error(st.error || "render failed");
+    }
+  }
+
   async function doExport() {
     if (S.exporting) return;
     let job;
@@ -1056,6 +1213,8 @@
     $("#m-title").textContent = "Rendering…";
     $("#m-sub").textContent = `${job.clips.length} clip(s) · ${job.aspect} · ${job.resolution}p · ${job.fps}fps`;
     $("#m-bar").style.display = "block";
+    const bi = $("#m-bar i");
+    bi.style.animation = ""; bi.style.width = "35%";
     $("#m-acts").style.display = "none";
     $("#m-video").style.display = "none";
     $("#m-path").textContent = "";
@@ -1064,11 +1223,7 @@
 
     const t0 = Date.now();
     try {
-      const r = await (await fetch("/api/editor/export", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(job)
-      })).json();
-      if (!r.ok) throw new Error(r.error || "export failed");
+      const r = await runExport(job);
       const secs = ((Date.now() - t0) / 1000).toFixed(1);
       $("#m-title").textContent = "Export ready";
       $("#m-sub").textContent = `${r.width}×${r.height} · ${r.duration.toFixed(1)}s · rendered in ${secs}s`;
@@ -1097,11 +1252,73 @@
     }
   }
 
+  // ---------------------------------------------------------------- projects
+  async function refreshProjectList() {
+    const box = $("#p-list");
+    box.innerHTML = '<p class="empty">Loading…</p>';
+    try {
+      const r = await (await fetch("/api/editor/projects")).json();
+      if (!r.ok) throw new Error(r.error || "could not list projects");
+      const items = r.projects || [];
+      if (!items.length) { box.innerHTML = '<p class="empty">No saved projects yet.</p>'; return; }
+      box.innerHTML = "";
+      items.forEach(pr => {
+        const row = document.createElement("div");
+        row.className = "asset";
+        row.style.cursor = "default";
+        const when = new Date((pr.saved_at || 0) * 1000).toLocaleString();
+        row.innerHTML = `<div class="meta"><div class="nm">${escapeHtml(pr.name)}</div>
+          <div class="sub">${pr.clips} clip(s) · ${escapeHtml(when)}</div></div>
+          <button class="add" style="opacity:1">Load</button>`;
+        row.querySelector(".add").addEventListener("click", () => loadProject(pr.name));
+        box.appendChild(row);
+      });
+    } catch (e) { box.innerHTML = `<p class="note warn">${escapeHtml(e.message)}</p>`; }
+  }
+
+  async function loadProject(name) {
+    try {
+      const r = await (await fetch(`/api/editor/project/${encodeURIComponent(name)}`)).json();
+      if (!r.ok) throw new Error(r.error || "load failed");
+      if (!applySnapshot(r.state)) throw new Error("Project has no clips.");
+      $("#pmodal").classList.remove("on");
+      saveState("loaded");
+      toast(`Loaded project “${name}”.`);
+    } catch (e) { $("#p-msg").textContent = e.message; toast(e.message, true); }
+  }
+
+  $("#btn-projects").addEventListener("click", () => {
+    $("#p-msg").textContent = "";
+    if (!$("#pname").value) $("#pname").value = "short-form";
+    $("#pmodal").classList.add("on");
+    refreshProjectList();
+  });
+  $("#p-close").addEventListener("click", () => $("#pmodal").classList.remove("on"));
+  $("#pmodal").addEventListener("click", (e) => { if (e.target.id === "pmodal") $("#pmodal").classList.remove("on"); });
+
+  $("#p-save").addEventListener("click", async () => {
+    const name = ($("#pname").value || "").trim();
+    if (!name) { $("#p-msg").textContent = "Name it first."; return; }
+    if (!S.clips.length) { $("#p-msg").textContent = "Timeline is empty — add a clip first."; return; }
+    try {
+      const r = await (await fetch("/api/editor/project", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, state: snapshot() })
+      })).json();
+      if (!r.ok) throw new Error(r.error || "save failed");
+      $("#p-msg").textContent = `Saved “${r.name}”`;
+      saveState("saved");
+      refreshProjectList();
+    } catch (e) { $("#p-msg").textContent = e.message; toast(e.message, true); }
+  });
+
   $("#btn-export").addEventListener("click", doExport);
   $("#btn-export-2").addEventListener("click", doExport);
   $("#m-close").addEventListener("click", closeModal);
   $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { closeModal(); $("#pmodal").classList.remove("on"); }
+  });
 
   window.addEventListener("resize", () => { paintCaption(); syncFrame(); });
 

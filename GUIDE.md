@@ -174,8 +174,10 @@ preview applies the same maths so what you see is what gets encoded.
 
 ### 4.8 Export
 
-Press **Export MP4** (header or Output tab). The render is one ffmpeg pass per clip
-for normalisation, one concat, one final pass for captions + watermark + audio mix:
+Press **Export MP4** (header or Output tab). Rendering runs in the background —
+the modal shows the live phase and percentage (`normalising clips`, `joining clips`,
+`encoding`) read from ffmpeg itself, so a long render never looks frozen. One ffmpeg
+pass per clip normalises, one concat, one final pass burns captions + watermark + audio:
 
 1. every clip is scaled/padded to the target size, fps and SAR, with silent audio
    added when the source has none
@@ -185,7 +187,23 @@ for normalisation, one concat, one final pass for captions + watermark + audio m
 
 When it finishes the modal shows an inline player, a **Download MP4** button, and the
 file path. Rendering is CPU-bound: on a normal laptop a 30 s 1080p export takes roughly
-30–90 s; 4K-length timelines take proportionally longer.
+30–90 s; 4K-length timelines take proportionally longer. Pick **360p (fast preview)**
+to test cuts cheaply before a real export.
+
+### 4.9 Save and resume
+
+- Your timeline **restores automatically after a refresh** (or a crash) — clips,
+  trims, captions, filters and output settings are kept in the browser session.
+- **Projects** (header) saves named timelines as JSON under `output/projects/` and
+  loads them on any later run. Projects are portable: copy the file between machines.
+
+### 4.10 Auto-captions from audio
+
+**Captions → Auto** transcribes the selected clip with Whisper and fills the segments
+with real timings, trimmed to the clip's in/out range. It needs the full dependency
+set once (`pip install -r requirements.txt`); without it the button reports that
+Whisper is missing and manual captions keep working. Silent or music-only clips
+return “No speech detected”.
 
 ---
 
