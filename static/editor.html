@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Timeline Editor — Content Automation Suite</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b0d'/%3E%3Crect x='6' y='13' width='20' height='6' rx='2' fill='%23e0a94e'/%3E%3C/svg%3E">
+<style>
+  @font-face{font-family:"Instrument Sans";font-weight:400 700;font-style:normal;font-display:swap;
+    src:url("/static/fonts/instrument-sans/latin.woff2") format("woff2");}
+  @font-face{font-family:"Anton";src:url("/static/fonts/captions/Anton-Regular.ttf") format("truetype");font-display:swap}
+  @font-face{font-family:"Bebas Neue";src:url("/static/fonts/captions/BebasNeue-Regular.ttf") format("truetype");font-display:swap}
+  @font-face{font-family:"Montserrat ExtraBold";src:url("/static/fonts/captions/Montserrat-ExtraBold.ttf") format("truetype");font-weight:800;font-display:swap}
+  @font-face{font-family:"Archivo Black";src:url("/static/fonts/captions/ArchivoBlack-Regular.ttf") format("truetype");font-display:swap}
+
+  :root{
+    --bg:#0b0b0d; --panel:#141416; --panel2:#101012; --panel3:#17171a;
+    --line:#27272d; --line-soft:#1e1e23; --line-hot:#34343c;
+    --text:#ece8e1; --muted:#a39d8f; --dim:#7d7768;
+    --accent:#e0a94e; --accent-ink:#1c1405; --accent-soft:rgba(224,169,78,.12);
+    --ok:#82c98e; --err:#e08272; --blue:#7fb0d0;
+    --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --serif:Georgia,"Iowan Old Style","Times New Roman",serif;
+    --mono:ui-monospace,"SF Mono","Cascadia Code","Roboto Mono",monospace;
+    --r:10px; --r-sm:7px;
+    --hud:56px;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  html{color-scheme:dark}
+  body{
+    margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);
+    font-size:.9375rem;line-height:1.5;-webkit-font-smoothing:antialiased;
+    font-variant-numeric:tabular-nums;overflow:hidden;
+  }
+  ::selection{background:var(--accent);color:var(--accent-ink)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+  a{color:var(--accent);text-underline-offset:3px}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--line);border-radius:8px;border:2px solid var(--bg)}
+
+  /* ---------------------------------------------------------------- shell */
+  .app{display:grid;grid-template-rows:var(--hud) 1fr 168px;height:100dvh}
+  .hud{
+    display:flex;align-items:center;gap:14px;padding:0 18px;
+    border-bottom:1px solid var(--line-soft);background:linear-gradient(180deg,#101012,#0b0b0d);
+  }
+  .brand{display:flex;align-items:baseline;gap:10px;min-width:0}
+  .brand h1{font-family:var(--serif);font-weight:600;font-size:1.3rem;margin:0;letter-spacing:.01em;white-space:nowrap}
+  .brand .tag{font-size:.6875rem;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:2px 9px;white-space:nowrap}
+  .back{font-size:.8125rem;color:var(--muted);text-decoration:none;border:1px solid var(--line);
+    border-radius:999px;padding:4px 12px;transition:border-color .15s,color .15s;white-space:nowrap}
+  .back:hover{border-color:var(--accent);color:var(--accent)}
+  .hud .spacer{flex:1}
+  .badge{display:flex;align-items:center;gap:7px;font-size:.75rem;color:var(--muted)}
+  .badge .dot{width:7px;height:7px;border-radius:50%;background:var(--dim)}
+  .badge.on .dot{background:var(--ok)}
+  .badge.off .dot{background:var(--err)}
+
+  .btn{background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:var(--r-sm);
+    padding:7px 14px;font-family:var(--sans);font-size:.8125rem;font-weight:500;cursor:pointer;
+    transition:border-color .15s,color .15s,background .15s}
+  .btn:hover{border-color:var(--line-hot);color:var(--text)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+  .btn.primary:hover{filter:brightness(1.07)}
+  .btn.primary:disabled{filter:none;opacity:.5}
+  .btn.icon{padding:7px 9px;line-height:1}
+  .btn.tiny{padding:3px 8px;font-size:.75rem;border-radius:6px}
+
+  /* ------------------------------------------------------------ workspace */
+  .work{display:grid;grid-template-columns:264px minmax(0,1fr) 330px;min-height:0}
+  .col{min-width:0;min-height:0;display:flex;flex-direction:column}
+  .col.bin{border-right:1px solid var(--line-soft);background:var(--panel2)}
+  .col.insp{border-left:1px solid var(--line-soft);background:var(--panel2)}
+
+  .sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:12px 14px 10px;border-bottom:1px solid var(--line-soft);flex:none}
+  .sec-head h2{font-size:.75rem;text-transform:uppercase;letter-spacing:.11em;color:var(--dim);margin:0;font-weight:600}
+  .sec-body{overflow-y:auto;min-height:0;flex:1;padding:12px 14px 18px}
+
+  /* ------------------------------------------------------------------ bin */
+  .drop{
+    border:1px dashed var(--line);border-radius:var(--r);padding:18px 12px;text-align:center;
+    color:var(--dim);font-size:.8125rem;cursor:pointer;transition:border-color .15s,background .15s,color .15s;
+    margin-bottom:14px;background:rgba(255,255,255,.008);
+  }
+  .drop strong{display:block;color:var(--muted);font-weight:600;font-size:.875rem;margin-bottom:3px}
+  .drop:hover,.drop.hot{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .drop input{display:none}
+  .asset{display:flex;gap:9px;align-items:center;padding:7px;border:1px solid transparent;border-radius:var(--r-sm);
+    cursor:grab;transition:background .12s,border-color .12s}
+  .asset:hover{background:var(--panel3);border-color:var(--line-soft)}
+  .asset.sel{background:var(--accent-soft);border-color:rgba(224,169,78,.35)}
+  .asset .thumb{width:46px;height:34px;border-radius:5px;background:#000;flex:none;overflow:hidden;
+    display:grid;place-items:center;border:1px solid var(--line)}
+  .asset .thumb img,.asset .thumb video{width:100%;height:100%;object-fit:cover}
+  .asset .meta{min-width:0;flex:1}
+  .asset .nm{font-size:.8125rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .asset .sub{font-size:.6875rem;color:var(--dim);font-family:var(--mono)}
+  .asset .add{opacity:0;border:1px solid var(--line);background:var(--panel);color:var(--muted);
+    border-radius:5px;font-size:.6875rem;padding:2px 7px;cursor:pointer}
+  .asset:hover .add{opacity:1}
+  .asset .add:hover{border-color:var(--accent);color:var(--accent)}
+  .empty{color:var(--dim);font-size:.8125rem;line-height:1.5}
+
+  /* ---------------------------------------------------------------- stage */
+  .stage{display:flex;flex-direction:column;min-height:0;background:
+    radial-gradient(120% 80% at 50% 0%,#15151a 0%,#0b0b0d 70%)}
+  .viewport{flex:1;min-height:0;display:grid;place-items:center;padding:18px;position:relative;overflow:hidden}
+  .frame{position:relative;background:#000;border:1px solid var(--line);border-radius:var(--r);
+    overflow:hidden;box-shadow:0 18px 48px rgba(0,0,0,.55);max-width:100%;max-height:100%}
+  .frame video{display:block;width:100%;height:100%;object-fit:contain;background:#000}
+  .frame .ghost{position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+    color:var(--dim);font-size:.875rem;line-height:1.6;padding:24px;pointer-events:none}
+  .frame .ghost b{color:var(--muted);display:block;font-weight:600;margin-bottom:4px}
+
+  .cap-layer{position:absolute;left:0;right:0;display:flex;justify-content:center;padding:0 5%;
+    pointer-events:none;z-index:3;transition:none}
+  .cap-layer.bottom{bottom:9%} .cap-layer.middle{top:50%;transform:translateY(-50%)} .cap-layer.top{top:9%}
+  .cap-now{
+    font-family:var(--cap-font,"Montserrat ExtraBold");font-weight:inherit;color:var(--cap-primary,#fff);
+    text-align:center;line-height:1.08;letter-spacing:.01em;white-space:pre-wrap;max-width:100%;
+    -webkit-text-stroke:0 transparent;
+  }
+  .cap-now .on{color:var(--cap-secondary,#fff)}
+
+  .transport{display:flex;align-items:center;gap:10px;padding:9px 16px;border-top:1px solid var(--line-soft);
+    background:#0d0d0f;flex:none;flex-wrap:wrap}
+  .transport .time{font-family:var(--mono);font-size:.75rem;color:var(--muted);min-width:96px}
+  .transport .time b{color:var(--text);font-weight:500}
+  .scrub{flex:1;min-width:100px;accent-color:var(--accent);height:3px}
+  .transport .sel-note{font-size:.75rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  /* ------------------------------------------------------------ inspector */
+  .tabs{display:flex;gap:4px;padding:9px 10px;border-bottom:1px solid var(--line-soft);flex:none;overflow-x:auto}
+  .tab{background:transparent;border:1px solid transparent;color:var(--dim);border-radius:6px;
+    padding:5px 11px;font-size:.8125rem;font-family:var(--sans);cursor:pointer;white-space:nowrap}
+  .tab:hover{color:var(--muted)}
+  .tab[aria-selected="true"]{background:var(--panel3);border-color:var(--line);color:var(--text)}
+  .pane{display:none;padding:14px}
+  .pane.on{display:block}
+  .group{margin-bottom:20px}
+  .group>h3{font-size:.75rem;text-transform:uppercase;letter-spacing:.1em;color:var(--dim);
+    margin:0 0 9px;font-weight:600}
+  label{display:block;font-size:.75rem;color:var(--muted);margin:0 0 5px}
+  input[type=text],input[type=number],select,textarea{
+    width:100%;background:var(--panel);color:var(--text);border:1px solid var(--line);
+    border-radius:var(--r-sm);padding:8px 10px;font-size:.875rem;font-family:var(--sans);
+    transition:border-color .15s,box-shadow .15s}
+  textarea{resize:vertical;min-height:60px;line-height:1.45}
+  input:hover,select:hover,textarea:hover{border-color:var(--line-hot)}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  select{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23a39d8f' stroke-width='1.5' fill='none'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 10px center;padding-right:30px}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .slider{display:grid;grid-template-columns:1fr 52px;gap:9px;align-items:center;margin-bottom:10px}
+  .slider input[type=range]{width:100%;accent-color:var(--accent);height:3px}
+  .slider output{font-family:var(--mono);font-size:.75rem;color:var(--muted);text-align:right}
+
+  .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .preset{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);padding:9px 10px;
+    text-align:left;cursor:pointer;transition:border-color .15s,background .15s;font-family:var(--sans)}
+  .preset:hover{border-color:var(--line-hot)}
+  .preset[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+  .preset .pv{font-family:var(--sans);font-size:1.05rem;line-height:.95;font-weight:800;letter-spacing:.01em;
+    display:block;margin-bottom:4px}
+  .preset .pl{font-size:.6875rem;color:var(--dim)}
+
+  .seg{border:1px solid var(--line);border-radius:var(--r-sm);padding:8px;margin-bottom:8px;background:var(--panel)}
+  .seg.act{border-color:var(--accent)}
+  .seg .seg-top{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+  .seg .seg-top input{font-family:var(--mono);font-size:.75rem;padding:4px 6px;text-align:center}
+  .seg .seg-top .rm{margin-left:auto;background:transparent;border:1px solid var(--line);color:var(--dim);
+    border-radius:5px;font-size:.6875rem;padding:2px 7px;cursor:pointer}
+  .seg .seg-top .rm:hover{border-color:var(--err);color:var(--err)}
+  .seg textarea{min-height:38px;font-size:.8125rem;padding:6px 8px}
+  .seg.hit{box-shadow:0 0 0 1px var(--accent) inset}
+
+  .toggle{display:flex;align-items:center;gap:9px;font-size:.8125rem;color:var(--muted);cursor:pointer;
+    user-select:none;margin-bottom:12px}
+  .toggle input{width:15px;height:15px;accent-color:var(--accent);margin:0}
+
+  .note{font-size:.75rem;color:var(--dim);line-height:1.5;border-left:2px solid var(--line);padding-left:9px;margin:10px 0}
+  .note.warn{border-color:var(--err);color:var(--err)}
+
+  /* --------------------------------------------------------------- timeline */
+  .tl{border-top:1px solid var(--line-soft);background:var(--panel2);display:flex;flex-direction:column;min-height:0}
+  .tl-bar{display:flex;align-items:center;gap:10px;padding:7px 14px;border-bottom:1px solid var(--line-soft);flex:none}
+  .tl-bar .lbl{font-size:.6875rem;text-transform:uppercase;letter-spacing:.1em;color:var(--dim)}
+  .tl-bar .dur{font-family:var(--mono);font-size:.75rem;color:var(--muted)}
+  .tl-bar .spacer{flex:1}
+  .tl-scroll{overflow-x:auto;overflow-y:hidden;padding:10px 14px 12px;flex:1;min-height:0}
+  .track{display:flex;gap:6px;align-items:stretch;min-height:96px;min-width:min-content;position:relative}
+
+  .clip{position:relative;flex:none;width:var(--w,150px);border-radius:8px;overflow:hidden;
+    border:1px solid var(--line);background:linear-gradient(160deg,#1d1d22,#15151a);cursor:grab;
+    transition:border-color .12s,transform .12s,box-shadow .12s;display:flex;flex-direction:column}
+  .clip:hover{border-color:var(--line-hot)}
+  .clip.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 8px 22px rgba(0,0,0,.5)}
+  .clip.drag{opacity:.35}
+  .clip.over{border-color:var(--accent);transform:translateX(2px)}
+  .clip .film{height:44px;background:#0a0a0c;position:relative;overflow:hidden;flex:none}
+  .clip .film img,.clip .film video{width:100%;height:100%;object-fit:cover;display:block;opacity:.9}
+  .clip .film .noimg{position:absolute;inset:0;display:grid;place-items:center;color:var(--dim);font-size:.6875rem;
+    font-family:var(--mono)}
+  .clip .body{padding:5px 7px;min-width:0}
+  .clip .idx{font-family:var(--mono);font-size:.625rem;color:var(--accent);letter-spacing:.04em}
+  .clip .nm{font-size:.6875rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .clip .len{font-family:var(--mono);font-size:.625rem;color:var(--dim)}
+  .clip .x{position:absolute;top:4px;right:4px;background:rgba(10,10,12,.8);border:1px solid var(--line);
+    color:var(--muted);border-radius:5px;width:20px;height:20px;line-height:1;font-size:.75rem;cursor:pointer;
+    opacity:0;transition:opacity .12s,color .12s,border-color .12s}
+  .clip:hover .x{opacity:1}
+  .clip .x:hover{color:var(--err);border-color:var(--err)}
+  .tl-empty{display:grid;place-items:center;color:var(--dim);font-size:.8125rem;width:100%;
+    border:1px dashed var(--line);border-radius:8px;min-height:96px}
+
+  /* ---------------------------------------------------------------- modal */
+  .modal{position:fixed;inset:0;background:rgba(5,5,7,.78);backdrop-filter:blur(6px);z-index:50;
+    display:none;place-items:center;padding:20px}
+  .modal.on{display:grid}
+  .sheet{width:min(560px,100%);background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:22px;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+  .sheet h3{font-family:var(--serif);font-size:1.4rem;margin:0 0 4px;font-weight:600}
+  .sheet p{color:var(--muted);font-size:.8125rem;margin:0 0 16px}
+  .sheet video{width:100%;max-height:44vh;border-radius:8px;background:#000;display:block;margin-bottom:14px}
+  .sheet .acts{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+  .sheet .path{font-family:var(--mono);font-size:.6875rem;color:var(--dim);word-break:break-all;margin-top:12px}
+  .bar{height:4px;border-radius:3px;background:var(--line-soft);overflow:hidden;margin:14px 0 4px}
+  .bar i{display:block;height:100%;width:35%;background:var(--accent);border-radius:3px;
+    animation:sweep 1.1s ease-in-out infinite}
+  @keyframes sweep{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+
+  .toast{position:fixed;left:50%;bottom:calc(168px + 22px);transform:translateX(-50%) translateY(8px);
+    background:#1b1b20;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;
+    padding:9px 15px;font-size:.8125rem;color:var(--text);box-shadow:0 12px 30px rgba(0,0,0,.5);
+    opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;z-index:60;max-width:calc(100vw - 32px)}
+  .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast.bad{border-left-color:var(--err)}
+
+  /* ------------------------------------------------------------- responsive */
+  @media (max-width:1180px){
+    .work{grid-template-columns:224px minmax(0,1fr) 300px}
+  }
+  @media (max-width:980px){
+    body{overflow:auto}
+    .app{grid-template-rows:auto auto 152px;height:auto;min-height:100dvh}
+    .hud{flex-wrap:wrap;height:auto;padding:10px 14px;gap:9px}
+    .work{grid-template-columns:1fr;grid-template-rows:auto auto auto}
+    .col.bin{border-right:0;border-bottom:1px solid var(--line-soft);order:3}
+    .col.stage{order:1}
+    .col.insp{border-left:0;border-top:1px solid var(--line-soft);order:2}
+    .viewport{min-height:44vh;padding:12px}
+    .sec-body{overflow:visible;max-height:none}
+    .tl{position:sticky;bottom:0;z-index:20}
+    /* keep the last inspector controls clear of the sticky timeline */
+    .col.insp .sec-body{padding-bottom:172px}
+    .toast{bottom:calc(152px + 14px)}
+    .transport .sel-note{display:none}
+  }
+  @media (max-width:560px){
+    .brand .tag,.hud .badge{display:none}
+    .presets{grid-template-columns:1fr 1fr}
+    .row3{grid-template-columns:1fr 1fr}
+    .tl-bar .dur{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ------------------------------------------------------------------ HUD -->
+  <div class="hud">
+    <div class="brand">
+      <h1>Timeline Editor</h1>
+      <span class="tag">capish-style captions</span>
+    </div>
+    <a class="back" href="/">← Studio</a>
+    <div class="spacer"></div>
+    <span class="badge" id="badge-ffmpeg"><span class="dot"></span> ffmpeg</span>
+    <span class="badge" id="badge-save"><span class="dot"></span> <span id="save-text">idle</span></span>
+    <button class="btn primary" id="btn-export">Export MP4</button>
+  </div>
+
+  <!-- -------------------------------------------------------------- WORKSPACE -->
+  <div class="work">
+    <!-- media bin -->
+    <div class="col bin">
+      <div class="sec-head"><h2>Media</h2><button class="btn tiny" id="btn-clear">Clear</button></div>
+      <div class="sec-body">
+        <label class="drop" id="drop">
+          <input type="file" id="file" multiple accept="video/*,image/*,audio/*">
+          <strong>Drop files or click</strong>
+          MP4 · MOV · WebM · JPG · PNG · MP3 · WAV
+        </label>
+        <div id="assets"><p class="empty">No media yet. Upload clips to start.</p></div>
+      </div>
+    </div>
+
+    <!-- preview stage -->
+    <div class="col stage">
+      <div class="viewport">
+        <div class="frame" id="frame" style="aspect-ratio:9/16;width:min(100%,42vh)">
+          <video id="player" playsinline preload="metadata"></video>
+          <div class="ghost" id="ghost">
+            <b>Nothing on the timeline</b>
+            Upload a clip, then click <span style="color:var(--muted)">+</span> to place it.
+          </div>
+          <div class="cap-layer bottom" id="cap-layer"><div class="cap-now" id="cap-now"></div></div>
+        </div>
+      </div>
+      <div class="transport">
+        <button class="btn icon" id="btn-play" title="Play / pause (space)">▶</button>
+        <button class="btn icon" id="btn-start" title="Back to clip start">⏮</button>
+        <span class="time"><b id="t-cur">0:00.0</b> / <span id="t-end">0:00.0</span></span>
+        <input class="scrub" type="range" id="scrub" min="0" max="1000" value="0" step="1" aria-label="Scrub">
+        <span class="sel-note" id="sel-note">no clip selected</span>
+      </div>
+    </div>
+
+    <!-- inspector -->
+    <div class="col insp">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" aria-selected="true" data-pane="p-clip">Clip</button>
+        <button class="tab" role="tab" aria-selected="false" data-pane="p-cap">Captions</button>
+        <button class="tab" role="tab" aria-selected="false" data-pane="p-look">Look</button>
+        <button class="tab" role="tab" aria-selected="false" data-pane="p-out">Output</button>
+      </div>
+      <div class="sec-body" style="padding:0">
+        <!-- clip -->
+        <div class="pane on" id="p-clip">
+          <div id="clip-empty"><p class="empty">Select a clip on the timeline to trim it.</p></div>
+          <div id="clip-form" style="display:none">
+            <div class="group">
+              <h3>Trim</h3>
+              <div class="row">
+                <div><label for="in">In (s)</label><input type="number" id="in" min="0" step="0.1"></div>
+                <div><label for="out">Out (s)</label><input type="number" id="out" min="0" step="0.1"></div>
+              </div>
+              <div class="slider" style="margin-top:10px">
+                <input type="range" id="in-range" min="0" max="100" step="1" aria-label="Trim in">
+                <output id="in-out">0.0s</output>
+              </div>
+              <p class="note" id="clip-info">—</p>
+            </div>
+            <div class="group">
+              <h3>Actions</h3>
+              <div class="row">
+                <button class="btn" id="btn-move-l">◀ Move</button>
+                <button class="btn" id="btn-move-r">Move ▶</button>
+              </div>
+              <button class="btn" id="btn-dup" style="width:100%;margin-top:9px">Duplicate clip</button>
+              <button class="btn" id="btn-rm" style="width:100%;margin-top:9px;color:var(--err);border-color:rgba(224,130,114,.4)">Remove clip</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- captions -->
+        <div class="pane" id="p-cap">
+          <div class="group">
+            <label class="toggle"><input type="checkbox" id="cap-on" checked> Burn captions into the video</label>
+            <div class="presets" id="cap-presets"></div>
+          </div>
+          <div class="group">
+            <h3>Style</h3>
+            <div class="row">
+              <div><label for="cap-pos">Position</label>
+                <select id="cap-pos"><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></div>
+              <div><label for="cap-size">Size</label>
+                <select id="cap-size"><option value="0.8">Small</option><option value="1" selected>Normal</option><option value="1.2">Large</option><option value="1.45">Huge</option></select></div>
+            </div>
+          </div>
+          <div class="group">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:9px">
+              <h3 style="margin:0">Segments</h3>
+              <div style="display:flex;gap:6px">
+                <button class="btn tiny" id="btn-seg-add">+ At playhead</button>
+                <button class="btn tiny" id="btn-seg-split">Split text…</button>
+              </div>
+            </div>
+            <div id="segs"><p class="empty">No captions yet. Add a segment at the playhead, or paste a script with “Split text…”.</p></div>
+          </div>
+          <p class="note">Segments are burned with ffmpeg's ASS renderer — the preview approximates the font, stroke and karaoke colour. Auto-transcribe needs Whisper; typing is always available.</p>
+        </div>
+
+        <!-- look -->
+        <div class="pane" id="p-look">
+          <div class="group">
+            <h3>Filter</h3>
+            <div class="presets" id="filters"></div>
+          </div>
+          <div class="group">
+            <h3>Fine tune</h3>
+            <div class="slider"><input type="range" id="f-bright" min="-50" max="50" value="0" step="1"><output id="o-bright">0</output></div>
+            <div class="slider"><input type="range" id="f-cont" min="50" max="180" value="100" step="1"><output id="o-cont">100</output></div>
+            <div class="slider"><input type="range" id="f-sat" min="0" max="200" value="100" step="1"><output id="o-sat">100</output></div>
+            <p class="note">Brightness ±0.5, contrast 0.5–1.8, saturation 0–2. Preset + sliders combine.</p>
+          </div>
+        </div>
+
+        <!-- output -->
+        <div class="pane" id="p-out">
+          <div class="group">
+            <h3>Format</h3>
+            <div class="row">
+              <div><label for="aspect">Aspect</label>
+                <select id="aspect"><option>9:16</option><option>16:9</option><option>1:1</option><option>4:5</option></select></div>
+              <div><label for="res">Resolution</label>
+                <select id="res"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="1440">1440p</option></select></div>
+            </div>
+            <div class="row" style="margin-top:9px">
+              <div><label for="fps">FPS</label>
+                <select id="fps"><option value="24">24</option><option value="30" selected>30</option><option value="60">60</option></select></div>
+              <div><label for="wm">Watermark</label><input type="text" id="wm" placeholder="@yourhandle"></div>
+            </div>
+          </div>
+          <div class="group">
+            <h3>Music bed</h3>
+            <div id="music-row"><p class="empty">Upload an audio file in Media, then click <b style="color:var(--muted)">+</b> on it to set the music bed.</p></div>
+            <div class="slider" style="margin-top:10px"><input type="range" id="m-vol" min="0" max="100" value="30" step="1"><output id="o-vol">30%</output></div>
+          </div>
+          <div class="group">
+            <p class="note">Export normalises every clip to one resolution, fps and SAR, concatenates, then burns captions, watermark and music in a single ffmpeg pass. Long timelines take a while — a 60 s 1080p export runs about 1–2 minutes.</p>
+            <button class="btn primary" id="btn-export-2" style="width:100%">Export MP4</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ---------------------------------------------------------------- TIMELINE -->
+  <div class="tl">
+    <div class="tl-bar">
+      <span class="lbl">Timeline</span>
+      <span class="dur" id="tl-dur">0 clips · 0.0 s</span>
+      <div class="spacer"></div>
+      <span class="lbl">drag to reorder</span>
+      <button class="btn tiny" id="btn-reverse">Reverse</button>
+    </div>
+    <div class="tl-scroll">
+      <div class="track" id="track"><div class="tl-empty">Timeline is empty — add a clip from the Media panel.</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- export modal -->
+<div class="modal" id="modal">
+  <div class="sheet">
+    <h3 id="m-title">Rendering…</h3>
+    <p id="m-sub">Normalising clips, burning captions, encoding H.264.</p>
+    <div class="bar" id="m-bar"><i></i></div>
+    <video id="m-video" controls style="display:none"></video>
+    <div class="acts" id="m-acts" style="display:none">
+      <a class="btn primary" id="m-dl" download>Download MP4</a>
+      <a class="btn" id="m-open" target="_blank" rel="noopener">Open in tab</a>
+      <button class="btn" id="m-close">Close</button>
+    </div>
+    <div class="path" id="m-path"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---------------------------------------------------------------- state
+  const S = {
+    assets: [],
+    clips: [],          // {uid, src, media_url, name, type, dur, in, out}
+    sel: null,          // clip uid
+    presets: {captions: {}, filters: {}, aspects: {}},
+    captionPreset: "hormozi",
+    filterPreset: "none",
+    captions: {enabled: true, position: "bottom", size: 1, segments: []},
+    music: null,        // {media_url, name}
+    exporting: false
+  };
+
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const uid = () => Math.random().toString(36).slice(2, 9);
+  const fmt = (t) => {
+    t = Math.max(0, Number(t) || 0);
+    const m = Math.floor(t / 60), s = t % 60;
+    return `${m}:${s < 10 ? "0" : ""}${s.toFixed(1)}`;
+  };
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  function toast(msg, bad = false) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.toggle("bad", !!bad);
+    el.classList.add("on");
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => el.classList.remove("on"), bad ? 5200 : 2600);
+  }
+
+  function saveState(text = "saved") {
+    $("#save-text").textContent = text;
+    const b = $("#badge-save");
+    b.className = "badge on";
+  }
+
+  // ---------------------------------------------------------------- boot
+  async function boot() {
+    try {
+      const h = await (await fetch("/api/health")).json();
+      const ok = !!h.ffmpeg;
+      const b = $("#badge-ffmpeg");
+      b.className = "badge " + (ok ? "on" : "off");
+      b.title = h.ffmpeg || "ffmpeg not found on PATH";
+      if (!ok) toast("ffmpeg is missing — export will fail until it is installed.", true);
+    } catch (e) { toast("Backend unreachable.", true); }
+
+    try {
+      const p = await (await fetch("/api/editor/presets")).json();
+      S.presets = p;
+      renderCaptionPresets();
+      renderFilterPresets();
+    } catch (e) { toast("Could not load presets.", true); }
+
+    syncFrame();
+    setPane("p-clip");
+    saveState("idle");
+  }
+
+  // ---------------------------------------------------------------- tabs
+  function setPane(id) {
+    $$(".tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.pane === id)));
+    $$(".pane").forEach(p => p.classList.toggle("on", p.id === id));
+  }
+  $$(".tab").forEach(t => t.addEventListener("click", () => setPane(t.dataset.pane)));
+
+  // ---------------------------------------------------------------- uploads
+  async function upload(files) {
+    const list = Array.from(files || []);
+    if (!list.length) return;
+    for (const f of list) {
+      const fd = new FormData();
+      fd.append("file", f);
+      saveState("uploading");
+      try {
+        const r = await (await fetch("/api/editor/upload", { method: "POST", body: fd })).json();
+        if (!r.ok) throw new Error(r.error || "upload failed");
+        S.assets.push({
+          uid: uid(), path: r.path, media_url: r.media_url, name: f.name,
+          type: r.type, dur: r.duration || 0, w: r.width, h: r.height,
+          has_audio: r.has_audio
+        });
+        saveState("uploaded");
+      } catch (e) {
+        toast(`${f.name}: ${e.message}`, true);
+        saveState("error");
+      }
+    }
+    renderAssets();
+  }
+
+  $("#file").addEventListener("change", (e) => { upload(e.target.files); e.target.value = ""; });
+  const drop = $("#drop");
+  ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, (e) => {
+    e.preventDefault(); drop.classList.add("hot");
+  }));
+  ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, (e) => {
+    e.preventDefault(); drop.classList.remove("hot");
+  }));
+  drop.addEventListener("drop", (e) => upload(e.dataTransfer.files));
+
+  function renderAssets() {
+    const box = $("#assets");
+    if (!S.assets.length) {
+      box.innerHTML = '<p class="empty">No media yet. Upload clips to start.</p>';
+      return;
+    }
+    box.innerHTML = "";
+    S.assets.forEach(a => {
+      const el = document.createElement("div");
+      el.className = "asset";
+      const thumb = a.type === "video"
+        ? `<video src="${a.media_url}" muted preload="metadata"></video>`
+        : a.type === "image"
+          ? `<img src="${a.media_url}" alt="">`
+          : `<span style="font-size:.9rem;color:var(--dim)">♪</span>`;
+      el.innerHTML = `
+        <div class="thumb">${thumb}</div>
+        <div class="meta">
+          <div class="nm">${escapeHtml(a.name)}</div>
+          <div class="sub">${a.type} · ${a.dur ? a.dur.toFixed(1) + "s" : (a.w ? a.w + "×" + a.h : "")}</div>
+        </div>
+        <button class="add" title="${a.type === "audio" ? "Set as music bed" : "Add to timeline"}">+</button>`;
+      el.querySelector(".add").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (a.type === "audio") setMusic(a); else addClip(a);
+      });
+      box.appendChild(el);
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
+  // ---------------------------------------------------------------- clips
+  function addClip(a) {
+    const dur = a.type === "image" ? 3 : (a.dur || 3);
+    S.clips.push({
+      uid: uid(), src: a.media_url, media_url: a.media_url, name: a.name,
+      type: a.type, dur: dur, in: 0, out: dur, has_audio: a.has_audio
+    });
+    S.sel = S.clips[S.clips.length - 1].uid;
+    renderTimeline(); syncPlayer(); saveState("edited");
+  }
+
+  function selected() { return S.clips.find(c => c.uid === S.sel) || null; }
+
+  function renderTimeline() {
+    const track = $("#track");
+    if (!S.clips.length) {
+      track.innerHTML = '<div class="tl-empty">Timeline is empty — add a clip from the Media panel.</div>';
+    } else {
+      track.innerHTML = "";
+      S.clips.forEach((c, i) => {
+        const len = Math.max(0.1, c.out - c.in);
+        const el = document.createElement("div");
+        el.className = "clip" + (c.uid === S.sel ? " sel" : "");
+        el.draggable = true;
+        el.dataset.uid = c.uid;
+        el.style.setProperty("--w", clamp(60 + len * 13, 78, 260) + "px");
+        const film = c.type === "video"
+          ? `<video src="${c.media_url}#t=${c.in}" muted preload="metadata"></video>`
+          : c.type === "image"
+            ? `<img src="${c.media_url}" alt="">`
+            : `<span class="noimg">audio</span>`;
+        el.innerHTML = `
+          <button class="x" title="Remove">×</button>
+          <div class="film">${film}</div>
+          <div class="body">
+            <div class="idx">${String(i + 1).padStart(2, "0")}</div>
+            <div class="nm">${escapeHtml(c.name)}</div>
+            <div class="len">${len.toFixed(1)}s</div>
+          </div>`;
+        el.addEventListener("click", () => { S.sel = c.uid; renderTimeline(); syncPlayer(); });
+        el.querySelector(".x").addEventListener("click", (e) => {
+          e.stopPropagation();
+          S.clips = S.clips.filter(x => x.uid !== c.uid);
+          if (S.sel === c.uid) S.sel = S.clips[0]?.uid || null;
+          renderTimeline(); syncPlayer(); saveState("edited");
+        });
+        // reorder
+        el.addEventListener("dragstart", (e) => {
+          e.dataTransfer.setData("text/plain", c.uid);
+          e.dataTransfer.effectAllowed = "move";
+          el.classList.add("drag");
+        });
+        el.addEventListener("dragend", () => el.classList.remove("drag"));
+        el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("over"); });
+        el.addEventListener("dragleave", () => el.classList.remove("over"));
+        el.addEventListener("drop", (e) => {
+          e.preventDefault(); el.classList.remove("over");
+          const from = S.clips.findIndex(x => x.uid === e.dataTransfer.getData("text/plain"));
+          const to = S.clips.findIndex(x => x.uid === c.uid);
+          if (from < 0 || to < 0 || from === to) return;
+          const [m] = S.clips.splice(from, 1);
+          S.clips.splice(to, 0, m);
+          renderTimeline(); syncPlayer(); saveState("edited");
+        });
+        track.appendChild(el);
+      });
+    }
+    const total = S.clips.reduce((n, c) => n + Math.max(0, c.out - c.in), 0);
+    $("#tl-dur").textContent = `${S.clips.length} clip${S.clips.length === 1 ? "" : "s"} · ${total.toFixed(1)} s`;
+    renderClipForm();
+  }
+
+  function renderClipForm() {
+    const c = selected();
+    $("#clip-empty").style.display = c ? "none" : "block";
+    $("#clip-form").style.display = c ? "block" : "none";
+    if (!c) return;
+    $("#in").value = c.in.toFixed(1);
+    $("#out").value = c.out.toFixed(1);
+    const r = $("#in-range");
+    r.max = String(Math.max(0.2, c.dur));
+    r.value = String(c.in);
+    $("#in-out").textContent = c.in.toFixed(1) + "s";
+    $("#clip-info").textContent =
+      `${c.name} — ${c.dur.toFixed(1)}s source · trimmed ${(c.out - c.in).toFixed(1)}s` +
+      (c.type === "image" ? " (still image)" : c.has_audio === false ? " (no audio, silent track added)" : "");
+  }
+
+  $("#in").addEventListener("input", () => {
+    const c = selected(); if (!c) return;
+    c.in = clamp(parseFloat($("#in").value) || 0, 0, Math.max(0, c.out - 0.1));
+    renderTimeline(); syncPlayer(); saveState("edited");
+  });
+  $("#out").addEventListener("input", () => {
+    const c = selected(); if (!c) return;
+    c.out = clamp(parseFloat($("#out").value) || 0, c.in + 0.1, c.type === "image" ? 600 : c.dur);
+    renderTimeline(); syncPlayer(); saveState("edited");
+  });
+  $("#in-range").addEventListener("input", (e) => {
+    const c = selected(); if (!c) return;
+    c.in = clamp(parseFloat(e.target.value), 0, Math.max(0, c.out - 0.1));
+    $("#in").value = c.in.toFixed(1);
+    $("#in-out").textContent = c.in.toFixed(1) + "s";
+    renderTimeline(); syncPlayer(); saveState("edited");
+  });
+
+  function moveClip(dir) {
+    const i = S.clips.findIndex(c => c.uid === S.sel);
+    if (i < 0) return;
+    const j = i + dir;
+    if (j < 0 || j >= S.clips.length) return;
+    [S.clips[i], S.clips[j]] = [S.clips[j], S.clips[i]];
+    renderTimeline(); syncPlayer(); saveState("edited");
+  }
+  $("#btn-move-l").addEventListener("click", () => moveClip(-1));
+  $("#btn-move-r").addEventListener("click", () => moveClip(1));
+  $("#btn-dup").addEventListener("click", () => {
+    const i = S.clips.findIndex(c => c.uid === S.sel);
+    if (i < 0) return;
+    const copy = { ...S.clips[i], uid: uid() };
+    S.clips.splice(i + 1, 0, copy);
+    S.sel = copy.uid;
+    renderTimeline(); syncPlayer(); saveState("edited");
+  });
+  $("#btn-rm").addEventListener("click", () => {
+    S.clips = S.clips.filter(c => c.uid !== S.sel);
+    S.sel = S.clips[0]?.uid || null;
+    renderTimeline(); syncPlayer(); saveState("edited");
+  });
+  $("#btn-reverse").addEventListener("click", () => {
+    S.clips.reverse(); renderTimeline(); syncPlayer(); saveState("edited");
+  });
+  $("#btn-clear").addEventListener("click", () => {
+    if (!S.assets.length) return;
+    S.assets = []; S.clips = []; S.sel = null; S.music = null;
+    renderAssets(); renderTimeline(); renderMusic(); syncPlayer(); saveState("edited");
+  });
+
+  // ---------------------------------------------------------------- player
+  const player = $("#player");
+
+  function syncFrame() {
+    const a = $("#aspect").value;
+    const [w, h] = (a || "9:16").split(":").map(Number);
+    const frame = $("#frame");
+    frame.style.aspectRatio = `${w}/${h}`;
+    frame.style.width = h >= w ? "min(100%, 46vh)" : "min(100%, 78vh)";
+    $("#cap-layer").className = "cap-layer " + S.captions.position;
+  }
+
+  function syncPlayer() {
+    const c = selected();
+    const g = $("#ghost");
+    $("#sel-note").textContent = c ? c.name : "no clip selected";
+    if (!c) {
+      player.removeAttribute("src");
+      player.style.display = "none";
+      g.style.display = "grid";
+      $("#t-end").textContent = "0:00.0";
+      return;
+    }
+    g.style.display = "none";
+    player.style.display = "block";
+    if (player.dataset.uid !== c.uid) {
+      player.src = c.media_url;
+      player.dataset.uid = c.uid;
+      player.addEventListener("loadedmetadata", () => { try { player.currentTime = c.in; } catch (_) { } }, { once: true });
+    }
+    $("#t-end").textContent = fmt(c.out - c.in);
+    paintCaption();
+  }
+
+  function currentTimeAbs() {
+    const c = selected();
+    return c ? c.in + (player.currentTime || 0) : 0;
+  }
+
+  player.addEventListener("timeupdate", () => {
+    const c = selected(); if (!c) return;
+    if (player.currentTime >= c.out - 0.02) {
+      player.pause(); player.currentTime = c.in;
+      setPlaying(false);
+    }
+    const span = Math.max(0.01, c.out - c.in);
+    $("#scrub").value = String(Math.round(((player.currentTime - c.in) / span) * 1000));
+    $("#t-cur").textContent = fmt(player.currentTime - c.in);
+    paintCaption();
+  });
+
+  $("#scrub").addEventListener("input", (e) => {
+    const c = selected(); if (!c) return;
+    const span = Math.max(0.01, c.out - c.in);
+    player.currentTime = c.in + (parseFloat(e.target.value) / 1000) * span;
+    paintCaption();
+  });
+
+  function setPlaying(on) {
+    $("#btn-play").textContent = on ? "❚❚" : "▶";
+  }
+  $("#btn-play").addEventListener("click", () => {
+    const c = selected(); if (!c) { toast("Add a clip first."); return; }
+    if (player.paused) {
+      if (player.currentTime < c.in || player.currentTime >= c.out) player.currentTime = c.in;
+      player.play().then(() => setPlaying(true)).catch(err => toast(err.message, true));
+    } else { player.pause(); setPlaying(false); }
+  });
+  $("#btn-start").addEventListener("click", () => {
+    const c = selected(); if (!c) return;
+    player.currentTime = c.in; paintCaption();
+  });
+  player.addEventListener("pause", () => setPlaying(false));
+  player.addEventListener("play", () => setPlaying(true));
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input,textarea,select")) return;
+    if (e.code === "Space") { e.preventDefault(); $("#btn-play").click(); }
+    if (e.key === "ArrowLeft") { player.currentTime = Math.max(0, player.currentTime - 1 / 30); }
+    if (e.key === "ArrowRight") { player.currentTime = Math.min(player.duration || 0, player.currentTime + 1 / 30); }
+  });
+
+  // ---------------------------------------------------------------- captions
+  function renderCaptionPresets() {
+    const box = $("#cap-presets");
+    box.innerHTML = "";
+    Object.entries(S.presets.captions || {}).forEach(([k, p]) => {
+      const b = document.createElement("button");
+      b.className = "preset";
+      b.setAttribute("aria-pressed", String(k === S.captionPreset));
+      b.innerHTML = `<span class="pv" style="font-family:'${p.font}';color:${p.primary};
+        -webkit-text-stroke:${p.outline_w / 3}px ${p.outline}">${p.caps ? "CAPS" : "Caps"}</span>
+        <span class="pl">${p.label}</span>`;
+      b.title = p.desc;
+      b.addEventListener("click", () => {
+        S.captionPreset = k;
+        renderCaptionPresets(); paintCaption(); saveState("edited");
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function capPreset() { return (S.presets.captions || {})[S.captionPreset] || {}; }
+
+  function paintCaption() {
+    const layer = $("#cap-layer");
+    const now = $("#cap-now");
+    const p = capPreset();
+    if (!S.captions.enabled || !S.captions.segments.length || !selected()) {
+      now.textContent = ""; return;
+    }
+    const t = player.currentTime || 0;
+    const seg = S.captions.segments.find(s => t >= s.start && t < s.end)
+      || S.captions.segments.find(s => t >= s.start - 0.4 && t < s.end);
+    if (!seg) { now.textContent = ""; return; }
+    const txt = p.caps ? String(seg.text).toUpperCase() : String(seg.text);
+    const words = txt.split(/\s+/).filter(Boolean);
+    const span = Math.max(0.15, seg.end - seg.start);
+    const idx = clamp(Math.floor(((t - seg.start) / span) * words.length), 0, words.length - 1);
+    now.innerHTML = p.highlight === "karaoke"
+      ? words.map((w, i) => i === idx ? `<span class="on">${escapeHtml(w)}</span>` : escapeHtml(w)).join(" ")
+      : escapeHtml(txt);
+
+    const frame = $("#frame");
+    const base = frame.clientHeight * 0.052 * S.captions.size;
+    now.style.fontFamily = `'${p.font}', var(--sans)`;
+    now.style.fontSize = Math.max(11, base) + "px";
+    now.style.fontWeight = p.bold ? "800" : "400";
+    now.style.letterSpacing = (p.spacing || 0) / 10 + "em";
+    now.style.setProperty("--cap-primary", p.primary || "#fff");
+    now.style.setProperty("--cap-secondary", p.secondary || "#fff");
+    now.style.color = p.primary || "#fff";
+    now.style.webkitTextStroke = `${Math.max(0.5, (p.outline_w || 2) * base / 120)}px ${p.outline || "#000"}`;
+    now.style.textShadow = p.shadow
+      ? `${base * 0.02 * p.shadow}px ${base * 0.02 * p.shadow}px 0 ${p.outline || "#000"}`
+      : "none";
+  }
+
+  $("#cap-on").addEventListener("change", (e) => {
+    S.captions.enabled = e.target.checked; paintCaption(); saveState("edited");
+  });
+  $("#cap-pos").addEventListener("change", (e) => {
+    S.captions.position = e.target.value;
+    $("#cap-layer").className = "cap-layer " + e.target.value;
+    saveState("edited");
+  });
+  $("#cap-size").addEventListener("change", (e) => {
+    S.captions.size = parseFloat(e.target.value); paintCaption(); saveState("edited");
+  });
+
+  function renderSegs() {
+    const box = $("#segs");
+    if (!S.captions.segments.length) {
+      box.innerHTML = '<p class="empty">No captions yet. Add a segment at the playhead, or paste a script with “Split text…”.</p>';
+      return;
+    }
+    box.innerHTML = "";
+    S.captions.segments.forEach((s, i) => {
+      const el = document.createElement("div");
+      el.className = "seg";
+      el.innerHTML = `
+        <div class="seg-top">
+          <input type="number" step="0.1" min="0" value="${s.start.toFixed(1)}" style="width:62px" data-k="start" title="Start (s)">
+          <span style="color:var(--dim);font-size:.7rem">→</span>
+          <input type="number" step="0.1" min="0" value="${s.end.toFixed(1)}" style="width:62px" data-k="end" title="End (s)">
+          <button class="rm" title="Delete segment">×</button>
+        </div>
+        <textarea data-k="text" placeholder="Caption text">${escapeHtml(s.text)}</textarea>`;
+      el.querySelectorAll("[data-k]").forEach(inp => {
+        inp.addEventListener("input", () => {
+          const k = inp.dataset.k;
+          s[k] = k === "text" ? inp.value : parseFloat(inp.value) || 0;
+          if (k !== "text") { s.end = Math.max(s.end, s.start + 0.1); }
+          paintCaption(); saveState("edited");
+        });
+      });
+      el.querySelector(".rm").addEventListener("click", () => {
+        S.captions.segments.splice(i, 1); renderSegs(); paintCaption(); saveState("edited");
+      });
+      box.appendChild(el);
+    });
+  }
+
+  $("#btn-seg-add").addEventListener("click", () => {
+    const c = selected();
+    const start = c ? Math.max(0, player.currentTime - c.in) : 0;
+    const end = Math.min(c ? c.out - c.in : start + 2, start + 2.2);
+    S.captions.segments.push({ start: +start.toFixed(2), end: +Math.max(end, start + 0.3).toFixed(2), text: "" });
+    S.captions.segments.sort((a, b) => a.start - b.start);
+    renderSegs(); paintCaption(); saveState("edited");
+  });
+
+  $("#btn-seg-split").addEventListener("click", () => {
+    const c = selected();
+    if (!c) { toast("Add a clip first."); return; }
+    const text = prompt("Paste the caption script. It is split into evenly timed segments across this clip:");
+    if (!text) return;
+    const words = text.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return;
+    const total = Math.max(0.5, c.out - c.in);
+    const per = 3.2;                       // ~3 words per segment, ~2.4 s each
+    const chunks = [];
+    for (let i = 0; i < words.length; i += per) chunks.push(words.slice(i, i + per).join(" "));
+    const step = total / chunks.length;
+    S.captions.segments = chunks.map((t, i) => ({
+      start: +(i * step).toFixed(2),
+      end: +Math.min(total, (i + 1) * step).toFixed(2),
+      text: t
+    }));
+    renderSegs(); paintCaption(); saveState("edited");
+    toast(`${chunks.length} caption segments created.`);
+  });
+
+  // ---------------------------------------------------------------- look
+  function renderFilterPresets() {
+    const box = $("#filters");
+    box.innerHTML = "";
+    Object.entries(S.presets.filters || {}).forEach(([k, f]) => {
+      const b = document.createElement("button");
+      b.className = "preset";
+      b.setAttribute("aria-pressed", String(k === S.filterPreset));
+      b.innerHTML = `<span class="pv" style="font-size:.9rem;color:var(--text)">${f.label}</span>
+        <span class="pl">${k}</span>`;
+      b.addEventListener("click", () => {
+        S.filterPreset = k;
+        renderFilterPresets(); applyPreviewFilter(); saveState("edited");
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function applyPreviewFilter() {
+    const b = parseFloat($("#f-bright").value);
+    const c = parseFloat($("#f-cont").value);
+    const s = parseFloat($("#f-sat").value);
+    player.style.filter = `brightness(${1 + b / 100}) contrast(${c / 100}) saturate(${s / 100})`;
+    $("#o-bright").textContent = b;
+    $("#o-cont").textContent = c;
+    $("#o-sat").textContent = s;
+  }
+  ["#f-bright", "#f-cont", "#f-sat"].forEach(sel =>
+    $(sel).addEventListener("input", () => { applyPreviewFilter(); saveState("edited"); }));
+
+  // ---------------------------------------------------------------- music
+  function setMusic(a) {
+    S.music = { src: a.media_url, name: a.name };
+    renderMusic(); saveState("edited");
+    toast(`Music bed: ${a.name}`);
+  }
+  function renderMusic() {
+    const row = $("#music-row");
+    if (!S.music) {
+      row.innerHTML = '<p class="empty">Upload an audio file in Media, then click <b style="color:var(--muted)">+</b> on it to set the music bed.</p>';
+      return;
+    }
+    row.innerHTML = `<div class="asset" style="cursor:default">
+        <div class="thumb"><span style="color:var(--dim)">♪</span></div>
+        <div class="meta"><div class="nm">${escapeHtml(S.music.name)}</div><div class="sub">music bed</div></div>
+        <button class="add" style="opacity:1" title="Remove">×</button>
+      </div>`;
+    row.querySelector(".add").addEventListener("click", (e) => {
+      e.stopPropagation(); S.music = null; renderMusic(); saveState("edited");
+    });
+  }
+  $("#m-vol").addEventListener("input", (e) => {
+    $("#o-vol").textContent = e.target.value + "%";
+  });
+
+  // ---------------------------------------------------------------- output
+  $("#aspect").addEventListener("change", syncFrame);
+  syncFrame();
+
+  // ---------------------------------------------------------------- export
+  function buildJob() {
+    if (!S.clips.length) throw new Error("Add at least one clip to the timeline.");
+    const wm = $("#wm").value.trim();
+    const job = {
+      clips: S.clips.map(c => ({ src: c.src, in: +c.in.toFixed(3), out: +c.out.toFixed(3) })),
+      aspect: $("#aspect").value,
+      resolution: parseInt($("#res").value, 10),
+      fps: parseInt($("#fps").value, 10),
+      filter: {
+        preset: S.filterPreset,
+        brightness: parseFloat($("#f-bright").value) / 100,
+        contrast: parseFloat($("#f-cont").value) / 100,
+        saturation: parseFloat($("#f-sat").value) / 100
+      },
+      captions: {
+        enabled: S.captions.enabled,
+        preset: S.captionPreset,
+        position: S.captions.position,
+        size: S.captions.size,
+        segments: S.captions.segments.filter(s => s.text && s.text.trim())
+          .map(s => ({ start: s.start, end: s.end, text: s.text.trim() }))
+      }
+    };
+    if (wm) job.watermark = wm;
+    if (S.music) job.music = { src: S.music.src, volume: parseFloat($("#m-vol").value) / 100 };
+    return job;
+  }
+
+  function openModal() { $("#modal").classList.add("on"); }
+  function closeModal() { $("#modal").classList.remove("on"); }
+
+  async function doExport() {
+    if (S.exporting) return;
+    let job;
+    try { job = buildJob(); } catch (e) { toast(e.message, true); return; }
+    S.exporting = true;
+    ["#btn-export", "#btn-export-2"].forEach(s => { $(s).disabled = true; });
+    $("#m-title").textContent = "Rendering…";
+    $("#m-sub").textContent = `${job.clips.length} clip(s) · ${job.aspect} · ${job.resolution}p · ${job.fps}fps`;
+    $("#m-bar").style.display = "block";
+    $("#m-acts").style.display = "none";
+    $("#m-video").style.display = "none";
+    $("#m-path").textContent = "";
+    openModal();
+    saveState("exporting");
+
+    const t0 = Date.now();
+    try {
+      const r = await (await fetch("/api/editor/export", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(job)
+      })).json();
+      if (!r.ok) throw new Error(r.error || "export failed");
+      const secs = ((Date.now() - t0) / 1000).toFixed(1);
+      $("#m-title").textContent = "Export ready";
+      $("#m-sub").textContent = `${r.width}×${r.height} · ${r.duration.toFixed(1)}s · rendered in ${secs}s`;
+      $("#m-bar").style.display = "none";
+      const v = $("#m-video");
+      v.src = r.media_url + "?t=" + Date.now();
+      v.style.display = "block";
+      $("#m-dl").href = r.media_url;
+      $("#m-dl").setAttribute("download", "export.mp4");
+      $("#m-open").href = r.media_url;
+      $("#m-acts").style.display = "flex";
+      $("#m-path").textContent = r.path || r.media_url;
+      saveState("exported");
+      toast(`Export ready in ${secs}s.`);
+    } catch (e) {
+      $("#m-title").textContent = "Export failed";
+      $("#m-sub").textContent = e.message;
+      $("#m-bar").style.display = "none";
+      $("#m-acts").style.display = "flex";
+      $("#m-path").textContent = "";
+      saveState("error");
+      toast("Export failed: " + e.message, true);
+    } finally {
+      S.exporting = false;
+      ["#btn-export", "#btn-export-2"].forEach(s => { $(s).disabled = false; });
+    }
+  }
+
+  $("#btn-export").addEventListener("click", doExport);
+  $("#btn-export-2").addEventListener("click", doExport);
+  $("#m-close").addEventListener("click", closeModal);
+  $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+  window.addEventListener("resize", () => { paintCaption(); syncFrame(); });
+
+  // ---------------------------------------------------------------- go
+  boot();
+  renderTimeline(); renderSegs(); renderMusic(); applyPreviewFilter();
+})();
+</script>
+</body>
+</html>

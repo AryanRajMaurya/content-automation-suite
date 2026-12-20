@@ -19,7 +19,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
-from core import generators, images, instagram, video
+from core import editor, generators, images, instagram, video
 from core.config import ROOT, load_config, output_dir
 
 # Load .env if present (never required; real env vars take precedence).
@@ -33,7 +33,7 @@ except ImportError:
 CFG = load_config()
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB request cap
+app.config["MAX_CONTENT_LENGTH"] = 512 * 1024 * 1024  # 512 MB (video uploads)
 app.config["JSON_SORT_KEYS"] = False
 
 
@@ -228,6 +228,61 @@ def api_hashtags():
                 "subtext": subtext,
             }
         )
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+# --------------------------------------------------------------------------
+# Timeline editor
+# --------------------------------------------------------------------------
+
+@app.get("/editor")
+def editor_page():
+    return send_from_directory(app.static_folder, "editor.html")
+
+
+@app.get("/api/editor/presets")
+def editor_presets():
+    return jsonify({
+        "ok": True,
+        "captions": editor.CAPTION_PRESETS,
+        "filters": editor.FILTER_PRESETS,
+        "aspects": {k: list(v) for k, v in editor.ASPECTS.items()},
+        "fonts": sorted({p["font"] for p in editor.CAPTION_PRESETS.values()}),
+    })
+
+
+@app.post("/api/editor/upload")
+def editor_upload():
+    try:
+        f = request.files.get("file")
+        if not f or not f.filename:
+            raise ValueError("No file uploaded (form field 'file').")
+        info = editor.save_upload(f, f.filename)
+        info["media_url"] = _media_url(info["path"])
+        return jsonify({"ok": True, **info})
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.post("/api/editor/transcribe")
+def editor_transcribe():
+    try:
+        data = _payload()
+        result = editor.transcribe(data.get("src"), data.get("model", "small.en"))
+        return jsonify({"ok": True, **result})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.post("/api/editor/export")
+def editor_export():
+    try:
+        job = _payload()
+        result = editor.render(job, CFG)
+        return jsonify({"ok": True, **_result_media(result)})
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
         return jsonify({"ok": False, "error": str(exc)}), 400

@@ -1,0 +1,13 @@
+# Minimal dependencies for the TIMELINE EDITOR (upload, captions, filters, export).
+# Fast to install — no librosa / torch / whisper compilation.
+# For the AI generator features (reels, AI images, text-to-video, auto-transcribe)
+# install the full requirements.txt instead.
+flask>=3.0
+python-dotenv>=1.0
+PyYAML>=6.0
+requests>=2.31
+Pillow>=10.0
+numpy>=1.24
+moviepy==1.0.3
+edge-tts>=6.1
+imageio_ffmpeg>=0.4

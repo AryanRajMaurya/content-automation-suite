@@ -9,6 +9,10 @@ Instagram.
 
 ## Features
 
+- **Timeline editor** — upload your own clips, trim, drag-reorder, burn
+  capish-style word-karaoke captions (7 presets), colour filters, watermark and a
+  music bed, then export one MP4. Needs **only Python + ffmpeg** — no API keys.
+  Full walkthrough: **[GUIDE.md](GUIDE.md)**.
 - **Beat-synced reels** — Librosa BPM/beat detection drives image cuts
   (`beats_per_image`), with fades, subtle zoom, mixed narration + music, and a
   watermark. Falls back to slow cross-fades when no music is available.
@@ -41,6 +45,17 @@ Flask (app.py) ── JSON API + static/index.html control panel
 ```
 
 ## Setup
+
+### Fast path — timeline editor only (no keys, no AI deps)
+
+```bash
+bash setup.sh        # venv + requirements-editor.txt + .env from template
+.venv/bin/python app.py
+```
+
+Open <http://127.0.0.1:5000/editor>. Full walkthrough: [GUIDE.md](GUIDE.md).
+
+### Full path — AI generation + publishing
 
 ### 1. Backend
 
@@ -81,6 +96,17 @@ Everything except Instagram posting degrades gracefully without keys
 `music_path` per request.
 
 ## API
+
+### Editor endpoints
+
+| Endpoint | Body | Returns |
+|---|---|---|
+| `GET /api/editor/presets` | — | caption presets, filter presets, aspects, fonts |
+| `POST /api/editor/upload` | multipart `file` | `{path, media_url, type, duration, width, height, has_audio}` |
+| `POST /api/editor/transcribe` | `{src, model?}` | word/segment captions via Whisper (optional) |
+| `POST /api/editor/export` | job (clips, aspect, resolution, fps, filter, captions, watermark, music) | `{path, media_url, duration, width, height}` |
+
+`GET /media/<path>` serves anything under the project root for preview/download.
 
 ### `GET /api/health`
 Liveness plus which credentials are configured.
