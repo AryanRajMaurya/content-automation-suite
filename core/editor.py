@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -294,6 +295,42 @@ def _run(cmd):
     return proc
 
 
+def _run_with_progress(cmd, total, on_progress):
+    """Run ffmpeg with -progress pipe:1 and stream percent back.
+
+    total: expected output duration in seconds (0/None -> indeterminate).
+    on_progress(pct) is called at most ~10x/second.
+    """
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, errors="replace", bufsize=1)
+    last = -5
+    try:
+        stream = proc.stdout
+        if stream is None:
+            raise RuntimeError("ffmpeg produced no progress stream")
+        for line in stream:
+            if not line.startswith(("out_time_us=", "out_time_ms=")):
+                continue
+            try:
+                us = int(line.split("=", 1)[1].strip() or 0)
+            except ValueError:
+                continue
+            if us <= 0 or not total:
+                continue
+            pct = min(99, int(100.0 * (us / 1_000_000.0) / max(0.1, total)))
+            if pct >= last + 2:
+                last = pct
+                try:
+                    on_progress(pct)
+                except Exception:  # noqa: BLE001 - never let a callback kill a render
+                    pass
+    finally:
+        proc.wait()
+    if proc.returncode != 0:
+        err = (proc.stderr.read() if proc.stderr else "") or "ffmpeg failed"
+        raise RuntimeError(err[-1500:])
+
+
 def _resolve_src(src):
     """Accept a /media/ URL or an absolute path under ROOT."""
     if not src:
@@ -342,12 +379,23 @@ def _normalize_clip(clip, W, H, fps, filt, tmpdir, idx):
             cmd += ["-map", "0:v:0", "-map", "1:a:0", "-shortest"]
         cmd += [out]
     _run(cmd)
-    return out
+    return out, dur
 
 
-def render(job, cfg=None):
-    """Render a timeline export job to an MP4. Returns {path, duration,...}."""
+def render(job, cfg=None, progress=None):
+    """Render a timeline export job to an MP4. Returns {path, duration,...}.
+
+    progress(phase, pct) - optional, pct is 0..100 over the whole job.
+    """
     cfg = cfg or {}
+
+    def report(phase, pct):
+        if progress:
+            try:
+                progress(phase, max(0, min(100, int(pct))))
+            except Exception:  # noqa: BLE001
+                pass
+
     clips = job.get("clips") or []
     if not clips:
         raise ValueError("Add at least one clip to the timeline.")
@@ -358,13 +406,20 @@ def render(job, cfg=None):
     cap = job.get("captions") or {}
     tmpdir = tempfile.mkdtemp(prefix="cas_export_")
     try:
-        norm = []
+        norm, durs = [], []
+        n = max(1, len(clips))
+        report("normalising clips", 2)
         for i, clip in enumerate(clips):
-            norm.append(_normalize_clip(clip, W, H, fps, filt, tmpdir, i))
+            path, dur = _normalize_clip(clip, W, H, fps, filt, tmpdir, i)
+            norm.append(path)
+            durs.append(max(0.1, dur))
+            report("normalising clips", 2 + 53 * (i + 1) / n)
+        total = max(0.1, sum(durs))
         # concat
         listfile = Path(tmpdir) / "concat.txt"
         listfile.write_text("".join(f"file '{p}'\n" for p in norm))
         concat = str(Path(tmpdir) / "concat.mp4")
+        report("joining clips", 57)
         _run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", str(listfile),
               "-c", "copy", concat])
         # final pass: captions + watermark + music
@@ -406,9 +461,15 @@ def render(job, cfg=None):
                     "-map", "0:v:0", "-map", "[a]", "-c:a", "aac", "-b:a", "192k"]
         else:
             cmd += ["-c:a", "aac", "-b:a", "192k"]
-        cmd += ["-movflags", "+faststart", str(out)]
-        _run(cmd)
+        cmd += ["-progress", "pipe:1", "-nostats",
+                "-movflags", "+faststart", str(out)]
+        report("encoding", 62)
+        if progress:
+            _run_with_progress(cmd, total, lambda pct: report("encoding", 62 + 0.37 * pct))
+        else:
+            _run(cmd)
         info = probe(out)
+        report("done", 100)
         return {"path": str(out), "duration": info["duration"],
                 "width": W, "height": H}
     finally:
@@ -440,14 +501,18 @@ def transcribe(src, model="small.en"):
                 break
     if not tool.exists() or not py:
         raise EnvironmentError(
-            "Auto-transcription needs Whisper. Install requirements-ai.txt, "
+            "Auto-transcription needs Whisper (`pip install -r requirements.txt`), "
             "or type your captions manually in the Captions panel.")
+    srt = Path(path).with_suffix(".srt")
+    srt.unlink(missing_ok=True)          # never read a stale transcript
     proc = subprocess.run([py, str(tool), path, model],
                           capture_output=True, text=True, timeout=600)
-    srt = Path(path).with_suffix(".srt")
     if not srt.exists():
         raise RuntimeError((proc.stderr or "transcription failed")[-800:])
-    return {"segments": _parse_srt(srt), "srt": str(srt)}
+    segments = _parse_srt(srt)
+    if not segments:
+        raise RuntimeError("No speech detected in this clip.")
+    return {"segments": segments, "srt": str(srt)}
 
 
 def _parse_srt(srt_path):
@@ -469,3 +534,58 @@ def _parse_srt(srt_path):
         segs.append({"start": round(sec(m.group(1)), 3),
                      "end": round(sec(m.group(2)), 3), "text": content.strip()})
     return segs
+
+
+# --------------------------------------------------------------------------
+# Projects (timeline state persistence)
+# --------------------------------------------------------------------------
+
+SAFE_NAME = re.compile(r"[^A-Za-z0-9 _\-]")
+
+
+def _project_dir(cfg=None):
+    d = output_dir(cfg or {}, "projects")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _project_path(name, cfg=None):
+    clean = SAFE_NAME.sub("", str(name or "")).strip().replace(" ", "-")
+    if not clean:
+        raise ValueError("Project name is required (letters, digits, -_).")
+    return _project_dir(cfg) / (clean[:64] + ".json")
+
+
+def save_project(name, state, cfg=None):
+    if not isinstance(state, dict) or not state.get("clips"):
+        raise ValueError("Refusing to save an empty timeline.")
+    path = _project_path(name, cfg)
+    payload = {"name": name, "saved_at": int(time.time()), "state": state}
+    path.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+    return {"name": name, "path": str(path), "saved_at": payload["saved_at"]}
+
+
+def list_projects(cfg=None):
+    out = []
+    for p in sorted(_project_dir(cfg).glob("*.json")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - skip corrupt files
+            continue
+        state = data.get("state") or {}
+        out.append({
+            "name": data.get("name") or p.stem,
+            "saved_at": data.get("saved_at", 0),
+            "clips": len(state.get("clips") or []),
+        })
+    out.sort(key=lambda x: -x["saved_at"])
+    return out
+
+
+def load_project(name, cfg=None):
+    path = _project_path(name, cfg)
+    if not path.is_file():
+        raise ValueError(f"No project named '{name}'.")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {"name": data.get("name") or name, "saved_at": data.get("saved_at", 0),
+            "state": data.get("state") or {}}

@@ -105,6 +105,11 @@ Everything except Instagram posting degrades gracefully without keys
 | `POST /api/editor/upload` | multipart `file` | `{path, media_url, type, duration, width, height, has_audio}` |
 | `POST /api/editor/transcribe` | `{src, model?}` | word/segment captions via Whisper (optional) |
 | `POST /api/editor/export` | job (clips, aspect, resolution, fps, filter, captions, watermark, music) | `{path, media_url, duration, width, height}` |
+| `POST /api/editor/export/async` | same job | `{job_id}` — render in a worker thread |
+| `GET /api/editor/export/status/<id>` | — | `{status, phase, progress, result?, error?}` |
+| `GET /api/editor/projects` | — | saved timelines under `output/projects/` |
+| `POST /api/editor/project` | `{name, state}` | writes `<name>.json` |
+| `GET /api/editor/project/<name>` | — | `{name, saved_at, state}` |
 
 `GET /media/<path>` serves anything under the project root for preview/download.
 
@@ -139,6 +144,17 @@ Liveness plus which credentials are configured.
 Set `"publish": true` on reel/image/video requests to upload to Instagram with
 an auto-generated caption (requires Instagram credentials). Errors return
 `{"ok": false, "error": "…"}` with HTTP 400.
+
+## Tests
+
+```bash
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+```
+
+13 browser-free tests cover ASS caption construction (karaoke `\kf`, escaping, BGR
+colours), the filter chain, target sizes, project save/load, and one real 360p render
+that asserts captions actually burned into the frame.
 
 ## Notes
 

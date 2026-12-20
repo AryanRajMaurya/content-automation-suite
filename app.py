@@ -14,7 +14,10 @@ Run:  python app.py   (serves the control panel at http://127.0.0.1:5000)
 import os
 import shutil
 import subprocess
+import threading
+import time
 import traceback
+import uuid
 from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_from_directory
@@ -285,6 +288,97 @@ def editor_export():
         return jsonify({"ok": True, **_result_media(result)})
     except Exception as exc:  # noqa: BLE001
         traceback.print_exc()
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+# --- background exports with progress -------------------------------------
+
+EXPORT_JOBS = {}
+EXPORT_LOCK = threading.Lock()
+EXPORT_TTL = 6 * 3600
+
+
+def _prune_jobs():
+    cutoff = time.time() - EXPORT_TTL
+    with EXPORT_LOCK:
+        for jid in [k for k, v in EXPORT_JOBS.items() if v.get("created", 0) < cutoff]:
+            EXPORT_JOBS.pop(jid, None)
+
+
+@app.post("/api/editor/export/async")
+def editor_export_async():
+    """Start a render in a worker thread; poll /api/editor/export/status/<id>."""
+    try:
+        job = _payload()
+        if not (job.get("clips") or []):
+            raise ValueError("Add at least one clip to the timeline.")
+        _prune_jobs()
+        jid = uuid.uuid4().hex[:12]
+        with EXPORT_LOCK:
+            EXPORT_JOBS[jid] = {"status": "queued", "phase": "queued", "progress": 0,
+                                "created": time.time(), "result": None, "error": None}
+
+        def work():
+            st = EXPORT_JOBS.get(jid)
+            if not st:
+                return
+            st.update(status="running", phase="starting")
+            try:
+                result = editor.render(
+                    job, CFG,
+                    progress=lambda phase, pct: st.update(phase=phase, progress=int(pct)),
+                )
+                st.update(status="done", phase="done", progress=100,
+                          result=_result_media(result))
+            except Exception as exc:  # noqa: BLE001
+                traceback.print_exc()
+                st.update(status="error", phase="error", error=str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+        return jsonify({"ok": True, "job_id": jid})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.get("/api/editor/export/status/<job_id>")
+def editor_export_status(job_id):
+    st = EXPORT_JOBS.get(job_id)
+    if not st:
+        return jsonify({"ok": False, "error": "Unknown or expired job."}), 404
+    payload = {"ok": True, "job_id": job_id, "status": st["status"],
+               "phase": st.get("phase"), "progress": st.get("progress", 0)}
+    if st["status"] == "done":
+        payload["result"] = st.get("result")
+    if st["status"] == "error":
+        payload["error"] = st.get("error")
+    return jsonify(payload)
+
+
+# --- project save / load ---------------------------------------------------
+
+@app.get("/api/editor/projects")
+def editor_projects():
+    try:
+        return jsonify({"ok": True, "projects": editor.list_projects(CFG)})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.post("/api/editor/project")
+def editor_project_save():
+    try:
+        data = _payload()
+        saved = editor.save_project(data.get("name"), data.get("state") or {}, CFG)
+        return jsonify({"ok": True, **saved})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.get("/api/editor/project/<path:name>")
+def editor_project_load(name):
+    try:
+        return jsonify({"ok": True, **editor.load_project(name, CFG)})
+    except Exception as exc:  # noqa: BLE001
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
