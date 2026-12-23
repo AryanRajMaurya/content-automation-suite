@@ -348,6 +348,44 @@
               <p class="note" id="clip-info">—</p>
             </div>
             <div class="group">
+              <h3>Speed &amp; Volume</h3>
+              <div class="row">
+                <div><label for="c-speed">Speed</label>
+                  <select id="c-speed">
+                    <option value="0.25">0.25×</option>
+                    <option value="0.5">0.5×</option>
+                    <option value="0.75">0.75×</option>
+                    <option value="1" selected>1×</option>
+                    <option value="1.25">1.25×</option>
+                    <option value="1.5">1.5×</option>
+                    <option value="2">2×</option>
+                    <option value="3">3×</option>
+                    <option value="4">4×</option>
+                  </select></div>
+                <div><label for="c-vol">Volume</label>
+                  <input type="range" id="c-vol" min="0" max="200" value="100" step="1"><output id="c-vol-o">100%</output></div>
+              </div>
+            </div>
+            <div class="group">
+              <h3>Transition <span style="color:var(--dim);font-weight:400">(into this clip)</span></h3>
+              <div class="row">
+                <div style="flex:1"><label for="c-trans">Type</label>
+                  <select id="c-trans">
+                    <option value="cut">Cut</option>
+                    <option value="fade">Crossfade</option>
+                    <option value="fadeblack">Fade to black</option>
+                    <option value="dissolve">Dissolve</option>
+                    <option value="wipeleft">Wipe left</option>
+                    <option value="wiperight">Wipe right</option>
+                    <option value="slideleft">Slide left</option>
+                    <option value="slideright">Slide right</option>
+                    <option value="circleopen">Circle open</option>
+                    <option value="circleclose">Circle close</option>
+                  </select></div>
+              </div>
+              <p class="note">Cut is instant. Any other type crossfades from the previous clip; the length is set in Output.</p>
+            </div>
+            <div class="group">
               <h3>Actions</h3>
               <div class="row">
                 <button class="btn" id="btn-move-l">◀ Move</button>
@@ -417,6 +455,10 @@
               <div><label for="fps">FPS</label>
                 <select id="fps"><option value="24">24</option><option value="30" selected>30</option><option value="60">60</option></select></div>
               <div><label for="wm">Watermark</label><input type="text" id="wm" placeholder="@yourhandle"></div>
+            </div>
+            <div class="row" style="margin-top:9px">
+              <div><label for="tdur">Transition length (s)</label>
+                <input type="number" id="tdur" min="0.1" max="3" step="0.1" value="0.5"></div>
             </div>
           </div>
           <div class="group">
@@ -542,7 +584,8 @@
         aspect: $("#aspect").value, res: $("#res").value, fps: $("#fps").value,
         wm: $("#wm").value, vol: $("#m-vol").value,
         bright: $("#f-bright").value, cont: $("#f-cont").value, sat: $("#f-sat").value,
-        capOn: $("#cap-on").checked, capPos: $("#cap-pos").value, capSize: $("#cap-size").value
+        capOn: $("#cap-on").checked, capPos: $("#cap-pos").value, capSize: $("#cap-size").value,
+        tdur: $("#tdur").value
       }
     };
   }
@@ -566,6 +609,7 @@
     if (u.bright != null) $("#f-bright").value = u.bright;
     if (u.cont != null) $("#f-cont").value = u.cont;
     if (u.sat != null) $("#f-sat").value = u.sat;
+    if (u.tdur) $("#tdur").value = u.tdur;
     if (u.capPos) $("#cap-pos").value = u.capPos;
     if (u.capSize) $("#cap-size").value = String(u.capSize);
     $("#cap-on").checked = u.capOn !== false;
@@ -694,13 +738,41 @@
     const dur = a.type === "image" ? 3 : (a.dur || 3);
     S.clips.push({
       uid: uid(), src: a.media_url, media_url: a.media_url, name: a.name,
-      type: a.type, dur: dur, in: 0, out: dur, has_audio: a.has_audio
+      type: a.type, dur: dur, in: 0, out: dur, has_audio: a.has_audio,
+      volume: 1, speed: 1, transition: "cut"
     });
     S.sel = S.clips[S.clips.length - 1].uid;
     renderTimeline(); syncPlayer(); saveState("edited");
   }
 
   function selected() { return S.clips.find(c => c.uid === S.sel) || null; }
+
+  const waveCache = new Map();
+  async function drawWaveform(canvas, clip) {
+    const key = `${clip.media_url}|${clip.in}|${clip.out}`;
+    let data = waveCache.get(key);
+    if (!data) {
+      try {
+        const r = await (await fetch(`/api/editor/waveform?src=${encodeURIComponent(clip.media_url)}&in=${clip.in}&out=${clip.out}&points=120`)).json();
+        data = (r && r.ok) ? r : { has_audio: false };
+      } catch (_) { data = { has_audio: false }; }
+      waveCache.set(key, data);
+    }
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    if (!data.has_audio || !data.maxes || !data.maxes.length) return;
+    const n = data.maxes.length;
+    const barW = W / n;
+    const mid = H / 2;
+    ctx.fillStyle = "rgba(255,255,255,.35)";
+    for (let i = 0; i < n; i++) {
+      const mx = data.maxes[i] || 0, mn = data.mins[i] || 0;
+      const top = mid - mx * (H / 2 - 1);
+      const h = Math.max(1, (mx - mn) * (H / 2));
+      ctx.fillRect(i * barW, top, Math.max(1, barW - 0.5), h);
+    }
+  }
 
   function renderTimeline() {
     const track = $("#track");
@@ -720,13 +792,17 @@
           : c.type === "image"
             ? `<img src="${c.media_url}" alt="">`
             : `<span class="noimg">audio</span>`;
+        const speedTag = c.speed && c.speed !== 1 ? ` · ${c.speed}×` : "";
+        const volTag = c.volume != null && c.volume !== 1 ? ` · ${Math.round(c.volume * 100)}% vol` : "";
+        const transTag = c.transition && c.transition !== "cut" ? ` · ${c.transition}` : "";
         el.innerHTML = `
           <button class="x" title="Remove">×</button>
           <div class="film">${film}</div>
+          <canvas class="wave" width="180" height="22"></canvas>
           <div class="body">
             <div class="idx">${String(i + 1).padStart(2, "0")}</div>
             <div class="nm">${escapeHtml(c.name)}</div>
-            <div class="len">${len.toFixed(1)}s</div>
+            <div class="len">${len.toFixed(1)}s${speedTag}${volTag}${transTag}</div>
           </div>`;
         el.addEventListener("click", () => { S.sel = c.uid; renderTimeline(); syncPlayer(); });
         el.querySelector(".x").addEventListener("click", (e) => {
@@ -754,6 +830,8 @@
           renderTimeline(); syncPlayer(); saveState("edited");
         });
         track.appendChild(el);
+        const wc = el.querySelector(".wave");
+        if (wc && c.type !== "image") drawWaveform(wc, c);
       });
     }
     const total = S.clips.reduce((n, c) => n + Math.max(0, c.out - c.in), 0);
@@ -775,6 +853,11 @@
     $("#clip-info").textContent =
       `${c.name} — ${c.dur.toFixed(1)}s source · trimmed ${(c.out - c.in).toFixed(1)}s` +
       (c.type === "image" ? " (still image)" : c.has_audio === false ? " (no audio, silent track added)" : "");
+    $("#c-speed").value = String(c.speed || 1);
+    const vol = Math.round((c.volume != null ? c.volume : 1) * 100);
+    $("#c-vol").value = String(vol);
+    $("#c-vol-o").textContent = vol + "%";
+    $("#c-trans").value = c.transition || "cut";
   }
 
   $("#in").addEventListener("input", () => {
@@ -793,6 +876,23 @@
     $("#in").value = c.in.toFixed(1);
     $("#in-out").textContent = c.in.toFixed(1) + "s";
     renderTimeline(); syncPlayer(); saveState("edited");
+  });
+
+  $("#c-speed").addEventListener("change", () => {
+    const c = selected(); if (!c) return;
+    c.speed = parseFloat($("#c-speed").value) || 1;
+    renderTimeline(); syncPlayer(); saveState("edited");
+  });
+  $("#c-vol").addEventListener("input", (e) => {
+    const c = selected(); if (!c) return;
+    c.volume = parseFloat(e.target.value) / 100;
+    $("#c-vol-o").textContent = e.target.value + "%";
+    syncPlayer(); saveState("edited");
+  });
+  $("#c-trans").addEventListener("change", () => {
+    const c = selected(); if (!c) return;
+    c.transition = $("#c-trans").value;
+    renderTimeline(); saveState("edited");
   });
 
   function moveClip(dir) {
@@ -852,6 +952,8 @@
     }
     g.style.display = "none";
     player.style.display = "block";
+    player.playbackRate = c.speed || 1;
+    player.volume = Math.max(0, Math.min(1, c.volume != null ? c.volume : 1));
     if (player.dataset.uid !== c.uid) {
       player.src = c.media_url;
       player.dataset.uid = c.uid;
@@ -1131,7 +1233,7 @@
   syncFrame();
 
   // persist the settings that change without touching the timeline
-  ["#aspect", "#res", "#fps", "#wm", "#m-vol"].forEach(sel => {
+  ["#aspect", "#res", "#fps", "#wm", "#m-vol", "#tdur"].forEach(sel => {
     const el = $(sel);
     ["input", "change"].forEach(ev => el.addEventListener(ev, () => saveState("edited")));
   });
@@ -1142,10 +1244,16 @@
     if (!S.clips.length) throw new Error("Add at least one clip to the timeline.");
     const wm = $("#wm").value.trim();
     const job = {
-      clips: S.clips.map(c => ({ src: c.src, in: +c.in.toFixed(3), out: +c.out.toFixed(3) })),
+      clips: S.clips.map(c => ({
+        src: c.src, in: +c.in.toFixed(3), out: +c.out.toFixed(3),
+        volume: c.volume != null ? +c.volume.toFixed(3) : 1,
+        speed: c.speed || 1,
+        transition: c.transition || "cut"
+      })),
       aspect: $("#aspect").value,
       resolution: parseInt($("#res").value, 10),
       fps: parseInt($("#fps").value, 10),
+      transition_dur: parseFloat($("#tdur").value) || 0.5,
       filter: {
         preset: S.filterPreset,
         brightness: parseFloat($("#f-bright").value) / 100,

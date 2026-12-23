@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -146,6 +147,22 @@ FILTER_PRESETS = {
 
 ASPECTS = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080),
            "4:5": (1080, 1350)}
+
+# Transition presets (map to ffmpeg xfade transition names). "cut" = no xfade.
+TRANSITIONS = {
+    "cut": {"label": "Cut"},
+    "fade": {"label": "Crossfade"},
+    "fadeblack": {"label": "Fade to black"},
+    "dissolve": {"label": "Dissolve"},
+    "wipeleft": {"label": "Wipe left"},
+    "wiperight": {"label": "Wipe right"},
+    "slideleft": {"label": "Slide left"},
+    "slideright": {"label": "Slide right"},
+    "circleopen": {"label": "Circle open"},
+    "circleclose": {"label": "Circle close"},
+}
+
+SPEED_MIN, SPEED_MAX = 0.25, 4.0
 
 
 def _ass_color(hex_rgb, alpha=0):
@@ -346,6 +363,27 @@ def _resolve_src(src):
     return str(path)
 
 
+def clamp_speed(v):
+    return max(SPEED_MIN, min(SPEED_MAX, float(v) if v else 1.0))
+
+
+def _atempo_chain(speed):
+    """Return an atempo filter string for a speed multiplier (>0)."""
+    s = float(speed)
+    if s <= 0:
+        return ""
+    parts = []
+    while s < 0.5:
+        parts.append("atempo=0.5")
+        s /= 0.5
+    while s > 2.0:
+        parts.append("atempo=2.0")
+        s /= 2.0
+    if abs(s - 1.0) > 1e-3:
+        parts.append(f"atempo={s:.4f}")
+    return ",".join(parts)
+
+
 def _normalize_clip(clip, W, H, fps, filt, tmpdir, idx):
     src = _resolve_src(clip["src"])
     info = probe(src)
@@ -353,33 +391,109 @@ def _normalize_clip(clip, W, H, fps, filt, tmpdir, idx):
     cout = float(clip.get("out", info["duration"] or 0) or 0)
     if cout <= cin:
         cout = cin + float(clip.get("duration", 3) or 3)
-    dur = cout - cin
+    speed = clamp_speed(clip.get("speed", 1.0))
+    volume = float(clip.get("volume", 1.0) if clip.get("volume") is not None else 1.0)
+    volume = max(0.0, min(4.0, volume))
+    span = cout - cin
+    dur = span / speed
     is_image = info["width"] and info["duration"] == 0 or src.lower().endswith(
         (".jpg", ".jpeg", ".png", ".webp"))
     vf = (f"scale={W}:{H}:force_original_aspect_ratio=decrease,"
-          f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,fps={fps}")
+          f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1")
+    if speed != 1.0:
+        vf += f",setpts=PTS/{speed:.4f}"
+    vf += f",fps={fps}"
     fc = _filter_chain(filt)
     if fc:
         vf += "," + fc
+    af_parts = []
+    if speed != 1.0:
+        af_parts.append(_atempo_chain(speed))
+    if volume != 1.0:
+        af_parts.append(f"volume={volume:.4f}")
+    af = ",".join(af_parts)
     out = str(Path(tmpdir) / f"clip_{idx:03d}.mp4")
     if is_image:
-        cmd = [FFMPEG, "-y", "-loop", "1", "-t", f"{dur}", "-i", src,
-               "-f", "lavfi", "-t", f"{dur}", "-i", "anullsrc=r=44100:cl=stereo",
-               "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-               "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2",
-               "-shortest", out]
+        cmd = [FFMPEG, "-y", "-loop", "1", "-t", f"{span}", "-i", src,
+               "-f", "lavfi", "-t", f"{span}", "-i", "anullsrc=r=44100:cl=stereo",
+               "-vf", vf]
+        if af:
+            cmd += ["-af", af]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2",
+                "-shortest", out]
     else:
         has_audio = info["has_audio"]
         cmd = [FFMPEG, "-y", "-ss", f"{cin}", "-to", f"{cout}", "-i", src]
         if not has_audio:
-            cmd += ["-f", "lavfi", "-t", f"{dur}", "-i", "anullsrc=r=44100:cl=stereo"]
-        cmd += ["-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            cmd += ["-f", "lavfi", "-t", f"{span}", "-i", "anullsrc=r=44100:cl=stereo"]
+        cmd += ["-vf", vf]
+        if af:
+            cmd += ["-af", af]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2"]
         if not has_audio:
             cmd += ["-map", "0:v:0", "-map", "1:a:0", "-shortest"]
         cmd += [out]
     _run(cmd)
     return out, dur
+
+
+def _join_clips(norm, durs, transitions, transition_dur, tmpdir):
+    """Combine normalized clips into one MP4, honoring transitions.
+
+    norm: list of normalized clip file paths.
+    durs: list of effective clip durations (after speed), matching norm.
+    transitions: list (len == len(norm)); index i is the transition INTO clip i
+                 from clip i-1. Index 0 is ignored. "cut"/None/"" = hard cut.
+    transition_dur: seconds of overlap for each non-cut transition.
+    """
+    out = str(Path(tmpdir) / "joined.mp4")
+    n = len(norm)
+    if n == 1 or not any(t and t != "cut" for t in transitions[1:]):
+        listfile = Path(tmpdir) / "concat.txt"
+        listfile.write_text("".join(f"file '{p}'\n" for p in norm))
+        _run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", str(listfile),
+              "-c", "copy", out])
+        return out
+
+    inputs = []
+    for p in norm:
+        inputs += ["-i", p]
+    fc = []
+    prev_v, prev_a = "0:v", "0:a"
+    acc = max(0.1, durs[0])
+    for i in range(1, n):
+        t = transitions[i] if i < len(transitions) else "cut"
+        if not t or t == "cut":
+            fc.append(f"[{prev_v}][{i}:v]concat=n=2:v=1:a=0[v{i}]")
+            fc.append(f"[{prev_a}][{i}:a]concat=n=2:v=0:a=1[a{i}]")
+            prev_v, prev_a = f"[v{i}]", f"[a{i}]"
+            acc += max(0.1, durs[i])
+            continue
+        td = min(float(transition_dur or 0.5), durs[i] * 0.45, acc * 0.45)
+        if td < 0.05:
+            fc.append(f"[{prev_v}][{i}:v]concat=n=2:v=1:a=0[v{i}]")
+            fc.append(f"[{prev_a}][{i}:a]concat=n=2:v=0:a=1[a{i}]")
+            prev_v, prev_a = f"[v{i}]", f"[a{i}]"
+            acc += max(0.1, durs[i])
+            continue
+        offset = acc - td
+        fc.append(
+            f"[{prev_v}][{i}:v]xfade=transition={t}:duration={td:.3f}:offset={offset:.3f}[v{i}]"
+        )
+        fc.append(f"[{prev_a}][{i}:a]acrossfade=d={td:.3f}[a{i}]")
+        prev_v, prev_a = f"[v{i}]", f"[a{i}]"
+        acc += max(0.1, durs[i]) - td
+    cmd = [FFMPEG, "-y"] + inputs + [
+        "-filter_complex", ";".join(fc),
+        "-map", prev_v, "-map", prev_a,
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2",
+        "-movflags", "+faststart", out,
+    ]
+    _run(cmd)
+    return out
 
 
 def render(job, cfg=None, progress=None):
@@ -414,14 +528,13 @@ def render(job, cfg=None, progress=None):
             norm.append(path)
             durs.append(max(0.1, dur))
             report("normalising clips", 2 + 53 * (i + 1) / n)
-        total = max(0.1, sum(durs))
-        # concat
-        listfile = Path(tmpdir) / "concat.txt"
-        listfile.write_text("".join(f"file '{p}'\n" for p in norm))
-        concat = str(Path(tmpdir) / "concat.mp4")
+        transitions = [c.get("transition", "cut") for c in clips]
+        concat = _join_clips(
+            norm, durs, transitions,
+            float(job.get("transition_dur", 0.5) or 0.5), tmpdir,
+        )
         report("joining clips", 57)
-        _run([FFMPEG, "-y", "-f", "concat", "-safe", "0", "-i", str(listfile),
-              "-c", "copy", concat])
+        total = max(0.1, probe(concat)["duration"])
         # final pass: captions + watermark + music
         vf_parts = []
         if cap.get("enabled") and cap.get("segments"):
@@ -474,6 +587,42 @@ def render(job, cfg=None, progress=None):
                 "width": W, "height": H}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def waveform(src, cin=0.0, cout=None, points=160):
+    """Return min/max peak arrays (0..1) for a clip's audio, for the timeline UI."""
+    path = _resolve_src(src)
+    info = probe(path)
+    if not info.get("has_audio"):
+        return {"has_audio": False, "points": 0, "mins": [], "maxes": []}
+    start = float(cin or 0)
+    end = float(cout) if cout else (info.get("duration") or 0)
+    if end <= start:
+        end = start + max(1.0, info.get("duration") or 1.0)
+    points = max(32, min(1000, int(points or 160)))
+    cmd = [FFMPEG, "-v", "error", "-ss", f"{start}", "-to", f"{end}",
+           "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+           "-f", "s16le", "pipe:1"]
+    try:
+        raw = subprocess.run(cmd, capture_output=True, timeout=60).stdout
+    except Exception:  # noqa: BLE001
+        return {"has_audio": True, "points": 0, "mins": [], "maxes": [],
+                "error": "waveform decode failed"}
+    import array
+    samples = array.array("h")
+    samples.frombytes(raw)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if not samples:
+        return {"has_audio": True, "points": 0, "mins": [], "maxes": []}
+    n = len(samples)
+    per = max(1, n // points)
+    mins, maxes = [], []
+    for i in range(0, n, per):
+        chunk = samples[i:i + per]
+        mins.append(round(min(chunk) / 32768.0, 4))
+        maxes.append(round(max(chunk) / 32768.0, 4))
+    return {"has_audio": True, "points": len(maxes), "mins": mins, "maxes": maxes}
 
 
 # --------------------------------------------------------------------------

@@ -252,6 +252,7 @@ def editor_presets():
         "captions": editor.CAPTION_PRESETS,
         "filters": editor.FILTER_PRESETS,
         "aspects": {k: list(v) for k, v in editor.ASPECTS.items()},
+        "transitions": editor.TRANSITIONS,
         "fonts": sorted({p["font"] for p in editor.CAPTION_PRESETS.values()}),
     })
 
@@ -276,6 +277,19 @@ def editor_transcribe():
         data = _payload()
         result = editor.transcribe(data.get("src"), data.get("model", "small.en"))
         return jsonify({"ok": True, **result})
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.get("/api/editor/waveform")
+def editor_waveform():
+    try:
+        src = request.args.get("src", "")
+        cin = float(request.args.get("in", 0) or 0)
+        cout = request.args.get("out")
+        cout = float(cout) if cout else None
+        points = int(request.args.get("points", 160))
+        return jsonify({"ok": True, **editor.waveform(src, cin, cout, points)})
     except Exception as exc:  # noqa: BLE001
         return jsonify({"ok": False, "error": str(exc)}), 400
 
